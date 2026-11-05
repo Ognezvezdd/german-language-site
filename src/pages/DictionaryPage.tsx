@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
-import { BookPlus, Check, ChevronRight, Download, Search, SlidersHorizontal, Speaker, Upload, X } from 'lucide-react'
+import { BookPlus, Check, ChevronRight, Download, Layers3, Search, SlidersHorizontal, Speaker, Upload, X } from 'lucide-react'
 import type { LearningStore } from '../hooks/useLearningStore'
 import type { Level, PageId, Word } from '../types'
+import { createCustomWord, parseWordImport } from '../lib/words'
 import { Badge, Button, Card, Chip, EmptyState, Field, Modal, PageHeader, inputClass, textareaClass } from '../components/ui'
 
 const parts = ['все', 'сущ.', 'глаг.', 'прил.', 'нареч.']
@@ -14,38 +15,6 @@ function speak(text: string) {
   utterance.lang = 'de-DE'
   utterance.rate = .86
   speechSynthesis.speak(utterance)
-}
-
-function parseRawWord(raw: string) {
-  const clean = raw.trim()
-  const match = clean.match(/^(der|die|das)\s+/i)
-  const article = match?.[1]?.toLowerCase() as Word['article']
-  const rest = match ? clean.slice(match[0].length) : clean
-  const [lemma, ...plural] = rest.split(',')
-  return { article, lemma: lemma.trim(), plural: plural.join(',').trim() || undefined }
-}
-
-function createWord(fields: string[]): Word | null {
-  const [raw, translation, partOfSpeech = 'прочее', level = 'A1', example = '', exampleTranslation = '', forms = ''] = fields.map((item) => item.trim())
-  if (!raw || !translation || !example || !exampleTranslation) return null
-  const parsed = parseRawWord(raw)
-  const id = `custom-${typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`}`
-  return {
-    id,
-    rank: 10_000 + Math.floor(Math.random() * 100_000),
-    raw,
-    lemma: parsed.lemma,
-    ...(parsed.article ? { article: parsed.article } : {}),
-    ...(parsed.plural ? { plural: parsed.plural } : {}),
-    partOfSpeech,
-    translation,
-    level: (['A1', 'A2', 'B1'].includes(level.toUpperCase()) ? level.toUpperCase() : 'A1') as Level,
-    category: 'Мои слова',
-    example,
-    exampleTranslation,
-    ...(forms ? { forms } : {}),
-    custom: true,
-  }
 }
 
 function WordTitle({ word, size = 'normal' }: { word: Word; size?: 'normal' | 'large' }) {
@@ -117,9 +86,7 @@ export function DictionaryPage({ store, navigate }: { store: LearningStore; navi
   }
 
   function handleImport() {
-    const lines = importText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-    const imported = lines.map((line) => createWord(line.split('|'))).filter((word): word is Word => Boolean(word))
-    const skipped = lines.length - imported.length
+    const { words: imported, skipped } = parseWordImport(importText)
     if (!imported.length) {
       setImportError('Для каждой строки нужны слово, перевод, пример и перевод примера.')
       return
@@ -129,7 +96,7 @@ export function DictionaryPage({ store, navigate }: { store: LearningStore; navi
   }
 
   function handleManual() {
-    const word = createWord([manual.raw, manual.translation, manual.part, manual.level, manual.example, manual.exampleTranslation, manual.forms])
+    const word = createCustomWord([manual.raw, manual.translation, manual.part, manual.level, manual.example, manual.exampleTranslation, manual.forms])
     if (word) void addWords([word])
   }
 
@@ -137,7 +104,7 @@ export function DictionaryPage({ store, navigate }: { store: LearningStore; navi
 
   return (
     <div className="animate-slide-up">
-      <PageHeader eyebrow="650 частотных слов" title="Словарь" description={`${words.length} слов · ${studiedCount} в повторении · реальные примеры A1–B1`} action={<Button onClick={() => setAddOpen(true)} className="px-3.5 sm:px-4"><BookPlus size={18} /><span className="hidden sm:inline">Добавить</span></Button>} />
+      <PageHeader eyebrow="650 частотных слов" title="Словарь" description={`${words.length} слов · ${studiedCount} в повторении · реальные примеры A1–B1`} action={<div className="flex gap-2"><Button aria-label="Наборы занятий" variant="secondary" onClick={() => navigate('lessons')} className="px-3.5 sm:px-4"><Layers3 size={18} /><span className="hidden sm:inline">Занятия</span></Button><Button aria-label="Добавить слова" onClick={() => setAddOpen(true)} className="px-3.5 sm:px-4"><BookPlus size={18} /><span className="hidden sm:inline">Добавить</span></Button></div>} />
 
       {notice && <div className="mb-4 flex items-start gap-3 rounded-2xl border border-sage/60 bg-sage/20 px-4 py-3 text-sm text-ink"><Check size={18} className="mt-0.5 shrink-0" /><span className="flex-1 leading-5">{notice}</span><button onClick={() => setNotice('')}><X size={17} /></button></div>}
 

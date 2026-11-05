@@ -1,5 +1,6 @@
 import { Account, Client, Databases, ID, Permission, Query, Role, type Models } from 'appwrite'
 import type { LearningState, Word } from '../types'
+import { normalizeLearningState } from './storage'
 
 const endpoint = import.meta.env.VITE_APPWRITE_ENDPOINT || ''
 const projectId = import.meta.env.VITE_APPWRITE_PROJECT_ID || ''
@@ -106,7 +107,7 @@ export async function logout() {
 export async function loadCloudState(userId: string): Promise<LearningState | null> {
   try {
     const doc = await databases.getDocument<StateDocument>(databaseId, stateCollectionId, userId)
-    return JSON.parse(doc.payload) as LearningState
+    return normalizeLearningState(JSON.parse(doc.payload) as Partial<LearningState>)
   } catch {
     return null
   }

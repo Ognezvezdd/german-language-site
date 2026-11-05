@@ -1,5 +1,6 @@
 export type Level = 'A1' | 'A2' | 'B1'
-export type PageId = 'home' | 'words' | 'study' | 'grammar' | 'reading' | 'account'
+export type PageId = 'home' | 'words' | 'lessons' | 'study' | 'grammar' | 'reading' | 'account'
+export type LessonStudyScope = 'all' | 'difficult'
 
 export type Word = {
   id: string
@@ -16,6 +17,21 @@ export type Word = {
   exampleTranslation: string
   forms?: string
   custom?: boolean
+  lessonSetId?: string
+}
+
+export type LessonSet = {
+  id: string
+  title: string
+  lessonDate: string
+  createdAt: string
+  priorityUntil: string
+  wordIds: string[]
+  practiceCount: number
+  difficultWordIds: string[]
+  masteredWordIds: string[]
+  lastPracticedAt?: string
+  archived?: boolean
 }
 
 export type ReviewProgress = {
@@ -43,6 +59,7 @@ export type LearningState = {
   version: 1
   review: Record<string, ReviewProgress>
   customWords: Word[]
+  lessonSets: LessonSet[]
   grammar: GrammarProgress
   reading: ReadingProgress
   activeDays: string[]

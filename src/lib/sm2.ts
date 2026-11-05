@@ -43,6 +43,19 @@ export function reviewCard(current: ReviewProgress | undefined, quality: number)
   }
 }
 
+export function reviewLessonCard(current: ReviewProgress | undefined, quality: number, finalRound: boolean): ReviewProgress {
+  const next = reviewCard(current, quality)
+  const due = new Date()
+  if (quality < 3) due.setMinutes(due.getMinutes() + 10)
+  else if (finalRound) due.setDate(due.getDate() + 1)
+  else due.setHours(due.getHours() + 4)
+  return {
+    ...next,
+    interval: quality < 3 ? 0 : finalRound ? 1 : 0,
+    dueAt: due.toISOString(),
+  }
+}
+
 export function isDue(progress?: ReviewProgress) {
   return !progress || new Date(progress.dueAt).getTime() <= Date.now()
 }

@@ -6,6 +6,7 @@ export const emptyState = (): LearningState => ({
   version: 1,
   review: {},
   customWords: [],
+  lessonSets: [],
   grammar: { completed: [], mistakes: {} },
   reading: { completed: [], answers: {}, savedWords: [] },
   activeDays: [],
@@ -13,20 +14,25 @@ export const emptyState = (): LearningState => ({
   theme: 'system',
 })
 
+export function normalizeLearningState(parsed: Partial<LearningState> = {}): LearningState {
+  const base = emptyState()
+  return {
+    ...base,
+    ...parsed,
+    review: parsed.review ?? {},
+    customWords: parsed.customWords ?? [],
+    lessonSets: parsed.lessonSets ?? [],
+    grammar: { ...base.grammar, ...parsed.grammar },
+    reading: { ...base.reading, ...parsed.reading },
+    activeDays: parsed.activeDays ?? [],
+  }
+}
+
 export function loadLocalState(): LearningState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return emptyState()
-    const parsed = JSON.parse(raw) as Partial<LearningState>
-    return {
-      ...emptyState(),
-      ...parsed,
-      review: parsed.review ?? {},
-      customWords: parsed.customWords ?? [],
-      grammar: { ...emptyState().grammar, ...parsed.grammar },
-      reading: { ...emptyState().reading, ...parsed.reading },
-      activeDays: parsed.activeDays ?? [],
-    }
+    return normalizeLearningState(JSON.parse(raw) as Partial<LearningState>)
   } catch {
     return emptyState()
   }

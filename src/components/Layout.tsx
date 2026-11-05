@@ -1,15 +1,18 @@
 import type { ReactNode } from 'react'
-import { BookOpenText, Brain, CircleUserRound, GraduationCap, House, Moon, NotebookTabs, Sun } from 'lucide-react'
+import { BookOpenText, Brain, CircleUserRound, GraduationCap, House, Layers3, Moon, NotebookTabs, Sun } from 'lucide-react'
 import type { PageId } from '../types'
 
 const nav: { id: PageId; label: string; icon: typeof House }[] = [
   { id: 'home', label: 'Сегодня', icon: House },
   { id: 'words', label: 'Слова', icon: NotebookTabs },
+  { id: 'lessons', label: 'Занятия', icon: Layers3 },
   { id: 'study', label: 'Карточки', icon: Brain },
   { id: 'grammar', label: 'Грамматика', icon: GraduationCap },
   { id: 'reading', label: 'Чтение', icon: BookOpenText },
   { id: 'account', label: 'Аккаунт', icon: CircleUserRound },
 ]
+
+const mobileNav = nav.filter((item) => ['home', 'words', 'study', 'grammar', 'reading'].includes(item.id))
 
 export function Layout({ page, setPage, dark, toggleTheme, userName, children }: { page: PageId; setPage: (page: PageId) => void; dark: boolean; toggleTheme: () => void; userName?: string; children: ReactNode }) {
   return (
@@ -47,7 +50,7 @@ export function Layout({ page, setPage, dark, toggleTheme, userName, children }:
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-card/95 px-1 pb-[max(.45rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl lg:hidden">
-        {nav.slice(0, 5).map((item) => {
+        {mobileNav.map((item) => {
           const Icon = item.icon
           const active = page === item.id
           return <button key={item.id} onClick={() => setPage(item.id)} className={`flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold transition ${active ? 'text-accent' : 'text-muted'}`}><Icon size={20} strokeWidth={active ? 2.6 : 2} /><span>{item.label}</span></button>

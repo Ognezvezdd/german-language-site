@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpenText, Brain, CalendarCheck2, Flame, GraduationCap, Sparkles, Target } from 'lucide-react'
+import { ArrowRight, BookOpenCheck, BookOpenText, Brain, CalendarCheck2, Flame, GraduationCap, Layers3, Sparkles, Target } from 'lucide-react'
 import type { LearningStore } from '../hooks/useLearningStore'
 import type { PageId } from '../types'
 import { isDue } from '../lib/sm2'
@@ -8,7 +8,7 @@ import { Badge, Button, Card, PageHeader, Progress } from '../components/ui'
 
 const dayNumber = () => Math.floor(Date.now() / 86_400_000)
 
-export function HomePage({ store, navigate }: { store: LearningStore; navigate: (page: PageId) => void }) {
+export function HomePage({ store, navigate, startLessonStudy }: { store: LearningStore; navigate: (page: PageId) => void; startLessonStudy: (setId: string) => void }) {
   const { state, words } = store
   const today = localDateKey()
   const reviewedToday = Object.values(state.review).filter((item) => item.lastReviewedAt?.slice(0, 10) === today).length
@@ -20,6 +20,7 @@ export function HomePage({ store, navigate }: { store: LearningStore; navigate: 
   const pendingGrammar = grammarTopics.find((topic) => !state.grammar.completed.includes(topic.id)) ?? grammarTopics[0]
   const goalPercent = Math.round((reviewedToday / state.dailyGoal) * 100)
   const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())
+  const prioritySet = [...state.lessonSets].filter((set) => !set.archived && new Date(set.priorityUntil).getTime() > Date.now()).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
 
   return (
     <div className="animate-slide-up">
@@ -46,6 +47,8 @@ export function HomePage({ store, navigate }: { store: LearningStore; navigate: 
           <p className="mt-3 text-xs leading-5 text-muted">{reviewedToday >= state.dailyGoal ? 'Цель выполнена. Sehr gut!' : `Осталось ${state.dailyGoal - reviewedToday} карточек — один короткий подход.`}</p>
         </Card>
       </div>
+
+      {prioritySet && <Card className="mt-4 overflow-hidden border-accent/35 bg-accent/10 p-5 sm:p-6"><div className="flex flex-col gap-5 sm:flex-row sm:items-center"><div className="flex flex-1 items-start gap-4"><div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-accent text-white"><BookOpenCheck size={22} /></div><div><div className="flex flex-wrap gap-2"><Badge tone="yellow">После занятия</Badge><Badge>{prioritySet.wordIds.length} слов</Badge></div><h2 className="mt-3 font-display text-2xl font-semibold">{prioritySet.title}</h2><p className="mt-1 text-sm leading-6 text-muted">Закреплено {prioritySet.masteredWordIds.length} · сложных {prioritySet.difficultWordIds.length}. Повтори сейчас, пока слова ещё свежие.</p></div></div><div className="flex shrink-0 flex-col gap-2 sm:w-48"><Button onClick={() => startLessonStudy(prioritySet.id)}><Sparkles size={17} />Закрепить сейчас</Button><Button variant="secondary" onClick={() => navigate('lessons')}><Layers3 size={17} />Все наборы</Button></div></div></Card>}
 
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
