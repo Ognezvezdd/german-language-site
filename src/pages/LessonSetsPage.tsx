@@ -81,6 +81,18 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
     }))
   }
 
+  function addPriorityDay(setId: string) {
+    setState((current) => ({
+      ...current,
+      lessonSets: current.lessonSets.map((set) => {
+        if (set.id !== setId) return set
+        const savedUntil = new Date(set.priorityUntil).getTime()
+        const extensionStart = Math.max(Date.now(), Number.isFinite(savedUntil) ? savedUntil : 0)
+        return { ...set, priorityUntil: new Date(extensionStart + 24 * 3_600_000).toISOString() }
+      }),
+    }))
+  }
+
   return <div className="animate-slide-up">
     <PageHeader eyebrow="Личные наборы" title="После занятия" description="Собирай слова с репетитора в отдельные наборы, закрепляй их сразу и повторяй чаще в первые 48 часов." action={<Button aria-label="Новое занятие" onClick={() => setCreateOpen(true)} className="px-3.5 sm:px-4"><Plus size={18} /><span className="hidden sm:inline">Новое занятие</span></Button>} />
 
@@ -96,7 +108,7 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
         const progress = set.wordIds.length ? Math.round((set.masteredWordIds.length / set.wordIds.length) * 100) : 0
         const priority = new Date(set.priorityUntil).getTime() > Date.now()
         return <Card key={set.id} className="p-5 sm:p-6">
-          <div className="flex items-start justify-between gap-3"><div><div className="flex flex-wrap gap-2"><Badge tone={priority ? 'yellow' : 'neutral'}>{priorityLabel(set.priorityUntil)}</Badge>{set.practiceCount > 0 && <Badge tone="green">подходов: {set.practiceCount}</Badge>}</div><h2 className="mt-4 font-display text-2xl font-semibold">{set.title}</h2><p className="mt-1 flex items-center gap-2 text-xs font-medium text-muted"><CalendarDays size={14} />{formatDate(set.lessonDate)} · {set.wordIds.length} слов</p></div><button onClick={() => toggleArchive(set.id)} aria-label={set.archived ? 'Вернуть из архива' : 'В архив'} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:bg-line/30 hover:text-ink"><Archive size={17} /></button></div>
+          <div className="flex items-start justify-between gap-3"><div><div className="flex flex-wrap items-center gap-2"><Badge tone={priority ? 'yellow' : 'neutral'}>{priorityLabel(set.priorityUntil)}</Badge>{!set.archived && <button type="button" onClick={() => addPriorityDay(set.id)} aria-label={`Продлить приоритет набора «${set.title}» на один день`} title="Добавить 1 день приоритета" className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-muted transition hover:border-ink/25 hover:text-ink active:scale-95"><Plus size={13} />1 день</button>}{set.practiceCount > 0 && <Badge tone="green">подходов: {set.practiceCount}</Badge>}</div><h2 className="mt-4 font-display text-2xl font-semibold">{set.title}</h2><p className="mt-1 flex items-center gap-2 text-xs font-medium text-muted"><CalendarDays size={14} />{formatDate(set.lessonDate)} · {set.wordIds.length} слов</p></div><button onClick={() => toggleArchive(set.id)} aria-label={set.archived ? 'Вернуть из архива' : 'В архив'} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:bg-line/30 hover:text-ink"><Archive size={17} /></button></div>
           <div className="mt-5"><div className="mb-2 flex justify-between text-xs font-semibold text-muted"><span>Закреплено {set.masteredWordIds.length} из {set.wordIds.length}</span><span>{progress}%</span></div><Progress value={progress} /></div>
           <div className="mt-4 flex flex-wrap gap-1.5">{setWords.slice(0, 5).map((word) => <span key={word!.id} className="rounded-full bg-paper px-2.5 py-1 text-xs font-medium text-muted">{word!.article ? `${word!.article} ` : ''}{word!.lemma}</span>)}{setWords.length > 5 && <span className="rounded-full bg-paper px-2.5 py-1 text-xs font-medium text-muted">+{setWords.length - 5}</span>}</div>
           {set.lastPracticedAt && <p className="mt-4 flex items-center gap-2 text-xs text-muted"><Clock3 size={14} />Последний подход: {new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(set.lastPracticedAt))}</p>}
