@@ -1,4 +1,4 @@
-import { Account, Client, Databases, ID, Permission, Query, Role, type Models } from 'appwrite'
+import { Account, AppwriteException, Client, Databases, ID, Permission, Query, Role, type Models } from 'appwrite'
 import type { LearningState, Word } from '../types'
 import { normalizeLearningState } from './storage'
 
@@ -102,6 +102,33 @@ export async function register(email: string, password: string, name: string) {
 export async function login(email: string, password: string) {
   await account.createEmailPasswordSession(email, password)
   return account.get()
+}
+
+export async function requestPasswordRecovery(email: string) {
+  const callback = new URL(import.meta.env.BASE_URL, window.location.origin)
+  callback.searchParams.set('mode', 'recovery')
+  try {
+    await account.createRecovery(email.trim(), callback.href)
+  } catch (error) {
+    if (!(error instanceof AppwriteException) || error.type !== 'user_not_found') throw error
+  }
+}
+
+export async function completePasswordRecovery(userId: string, secret: string, password: string) {
+  await account.updateRecovery(userId, secret, password)
+}
+
+export function passwordRecoveryError(error: unknown, completing = false) {
+  if (error instanceof AppwriteException) {
+    if (error.code === 429) return 'Слишком много попыток. Попробуй чуть позже.'
+    if (completing && (error.code === 401 || error.code === 404)) {
+      return 'Ссылка истекла или уже использована. Запроси новое письмо на странице входа.'
+    }
+    if (completing && error.code === 400) {
+      return 'Попробуй другой пароль или запроси новую ссылку на странице входа.'
+    }
+  }
+  return completing ? 'Не удалось сохранить пароль. Попробуй ещё раз.' : 'Не удалось запросить письмо. Проверь адрес и попробуй ещё раз.'
 }
 
 export async function logout() {
