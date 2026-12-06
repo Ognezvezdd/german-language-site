@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Models } from 'appwrite'
-import type { LearningState, LessonImportance, Word } from '../types'
+import type { ApproachSize, LearningState, LessonImportance, Word } from '../types'
 import { baseWords } from '../data/words.generated'
 import { appwriteConfigured, getCurrentUser, loadCloudState, loadSharedWords, publishSharedWords, saveCloudState } from '../lib/appwrite'
 import { emptyState, loadAccountCache, loadLocalState, localDateKey, saveAccountCache, saveLocalState } from '../lib/storage'
 import { mergePendingStudyState } from '../lib/mergeStudyState'
+import { shortApproachSize } from '../lib/study'
 
 export function useLearningStore() {
   const [state, setState] = useState<LearningState>(loadLocalState)
@@ -38,6 +39,14 @@ export function useLearningStore() {
     setState((current) => {
       if ((current.lessonImportance?.[id]?.value ?? 2) === value) return current
       return { ...current, lessonImportance: { ...current.lessonImportance, [id]: { value, updatedAt } } }
+    })
+  }, [])
+
+  const setApproachSize = useCallback((value: ApproachSize) => {
+    const updatedAt = new Date().toISOString()
+    setState((current) => shortApproachSize(current) === value ? current : {
+      ...current,
+      approachSize: { value, updatedAt },
     })
   }, [])
 
@@ -180,6 +189,7 @@ export function useLearningStore() {
     cloudStatus,
     restoring,
     setWordImportance,
+    setApproachSize,
     markActive,
     refreshUser,
     syncNow,

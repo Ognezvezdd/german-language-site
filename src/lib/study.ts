@@ -1,7 +1,21 @@
-import type { DailyStudyMode, LearningState, LessonSet, LessonStudyScope, StudyEntry, Word } from '../types'
+import type { ApproachSize, DailyStudyMode, LearningState, LessonSet, LessonStudyScope, StudyEntry, StudyMistake, Word } from '../types'
 import { localDateKey } from './storage'
 
-export const shortApproachSize = 5
+export const approachSizes = [5, 8, 12] as const
+
+export function shortApproachSize(state: LearningState): ApproachSize {
+  const saved = state.approachSize?.value
+  return saved && approachSizes.includes(saved) ? saved : 5
+}
+
+export function cardCountLabel(count: number) {
+  const last = count % 10
+  const lastTwo = count % 100
+  if (lastTwo >= 11 && lastTwo <= 14) return `${count} карточек`
+  if (last === 1) return `${count} карточка`
+  if (last >= 2 && last <= 4) return `${count} карточки`
+  return `${count} карточек`
+}
 
 export function lessonWordImportance(state: LearningState, id: string) {
   return state.lessonImportance?.[id]?.value ?? 2
@@ -56,8 +70,26 @@ export function todayStudyLimit(state: LearningState) {
 
 export function dailyStudyIds(mode: DailyStudyMode, words: Word[], state: LearningState) {
   const { ids } = todayQueue(words, state)
-  if (mode === 'review') return ids.filter((id) => state.review[id]).slice(0, shortApproachSize)
-  return ids.slice(0, mode === 'quick' ? shortApproachSize : todayStudyLimit(state))
+  const size = shortApproachSize(state)
+  if (mode === 'review') return ids.filter((id) => state.review[id]).slice(0, size)
+  return ids.slice(0, mode === 'quick' ? size : todayStudyLimit(state))
+}
+
+export function updateStudyMistakes(state: LearningState, { id, direction }: StudyEntry, quality: number, updatedAt: string) {
+  const key = `${direction}:${id}`
+  const pending = quality < 3
+  const current = state.studyMistakes?.[key]
+  if (!pending && !current?.pending) return state.studyMistakes
+  // Keep the latest resolution so an older device cannot restore an answered mistake.
+  return { ...state.studyMistakes, [key]: { id, direction, pending, updatedAt } }
+}
+
+export function pendingStudyMistakes(state: LearningState, words: Word[]) {
+  const available = new Set(words.map(({ id }) => id))
+  return Object.values(state.studyMistakes ?? {})
+    .filter((entry): entry is StudyMistake => Boolean(entry?.pending && available.has(entry.id)))
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+    .map(({ id, direction }) => ({ id, direction }))
 }
 
 export function recordMistake(mistakes: StudyEntry[], entry: StudyEntry, quality: number) {

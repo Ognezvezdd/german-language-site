@@ -1,18 +1,22 @@
-import { ArrowRight, BookOpenText, Brain, CalendarCheck2, Flame, GraduationCap, Sparkles, Target } from 'lucide-react'
+import { ArrowRight, BookOpenText, Brain, CalendarCheck2, Flame, GraduationCap, RotateCcw, Sparkles, Target } from 'lucide-react'
 import type { LearningStore } from '../hooks/useLearningStore'
-import type { DailyStudyMode, PageId } from '../types'
+import type { HomeStudyMode, PageId } from '../types'
 import { calculateStreak } from '../lib/storage'
-import { reviewedTodayCount, shortApproachSize, todayQueue, todayStudyLimit } from '../lib/study'
+import { cardCountLabel, pendingStudyMistakes, reviewedTodayCount, shortApproachSize, todayQueue, todayStudyLimit } from '../lib/study'
 import { grammarTopics, readingTexts } from '../data/content'
 import { Badge, Button, Card, PageHeader, Progress } from '../components/ui'
+import { ApproachLength } from '../components/ApproachLength'
 
 const dayNumber = () => Math.floor(Date.now() / 86_400_000)
 
-export function HomePage({ store, navigate, startToday }: { store: LearningStore; navigate: (page: PageId) => void; startToday: (mode?: DailyStudyMode) => void }) {
+export function HomePage({ store, navigate, startToday }: { store: LearningStore; navigate: (page: PageId) => void; startToday: (mode?: HomeStudyMode) => void }) {
   const { state, words } = store
   const reviewedToday = reviewedTodayCount(state)
   const queue = todayQueue(words, state)
   const approachSize = Math.min(todayStudyLimit(state), queue.ids.length)
+  const shortSize = shortApproachSize(state)
+  const mistakeCount = pendingStudyMistakes(state, words).length
+  const mistakeBatch = Math.min(mistakeCount, shortSize)
   const dueCount = queue.ids.filter((id) => state.review[id]).length
   const learned = Object.values(state.review).filter((item) => item.repetitions > 0).length
   const hard = Object.values(state.review).filter((item) => item.hard).length
@@ -38,14 +42,21 @@ export function HomePage({ store, navigate, startToday }: { store: LearningStore
               </div>
               <div className="hidden h-14 w-14 shrink-0 place-items-center rounded-2xl bg-ink text-paper sm:grid dark:bg-sage dark:text-[#152018]"><Brain size={25} /></div>
             </div>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Button onClick={() => startToday('quick')} disabled={store.restoring || !approachSize}>{shortApproachSize} карточек</Button>
+            <div className="mt-6"><ApproachLength value={shortSize} onChange={store.setApproachSize} disabled={store.restoring} /></div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <Button onClick={() => startToday('quick')} disabled={store.restoring || !approachSize}>{cardCountLabel(queue.ids.length ? Math.min(shortSize, queue.ids.length) : shortSize)}</Button>
               <Button variant="secondary" onClick={() => startToday()} disabled={store.restoring || !approachSize} title={`Карточек в подходе: ${approachSize}`}>Обычный подход</Button>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-3">
               <Button variant="ghost" className="-ml-2 px-2" onClick={() => startToday('review')} disabled={store.restoring || !dueCount}>Повторить знакомое</Button>
               <span className="text-sm text-muted">{dueCount ? `Пора повторить: ${dueCount}` : 'Повторений пока нет'}</span>
             </div>
+            {mistakeCount > 0 && <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-4">
+              <Button variant="secondary" onClick={() => startToday('mistakes')} disabled={store.restoring}>
+                <RotateCcw size={16} />Разобрать ошибки · {mistakeBatch}
+              </Button>
+              {mistakeCount > mistakeBatch && <span className="text-sm text-muted">Всего ошибок: {mistakeCount}</span>}
+            </div>}
           </div>
         </Card>
 

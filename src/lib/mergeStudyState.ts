@@ -52,6 +52,9 @@ export function mergePendingStudyState(cloud: LearningState, local: LearningStat
     review: mergeLatest(cloud.review, local.review, (entry) => entry.lastReviewedAt ?? '') as LearningState['review'],
     lessonImportance: mergeLatest(cloud.lessonImportance ?? {}, local.lessonImportance ?? {}, (entry) => entry.updatedAt),
     lessonSessions: mergeLatest(cloud.lessonSessions ?? {}, local.lessonSessions ?? {}, (entry) => entry.updatedAt),
+    studyMistakes: mergeLatest(cloud.studyMistakes ?? {}, local.studyMistakes ?? {}, (entry) => entry.updatedAt),
+    approachSize: (cloud.approachSize?.updatedAt ?? '') > (local.approachSize?.updatedAt ?? '')
+      ? cloud.approachSize : local.approachSize ?? cloud.approachSize,
     activeDays: [...new Set([...cloud.activeDays, ...local.activeDays])],
   }
 }

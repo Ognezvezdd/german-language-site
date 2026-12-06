@@ -3,8 +3,15 @@ export type PageId = 'home' | 'words' | 'lessons' | 'study' | 'grammar' | 'readi
 export type LessonStudyScope = 'all' | 'difficult'
 export type LessonImportance = 1 | 2 | 3
 export type DailyStudyMode = 'today' | 'quick' | 'review'
+export type HomeStudyMode = DailyStudyMode | 'mistakes'
+export type ApproachSize = 5 | 8 | 12
 
 export type StudyEntry = { id: string; direction: 'de-ru' | 'ru-de'; retry?: boolean }
+
+export type StudyMistake = Pick<StudyEntry, 'id' | 'direction'> & {
+  pending: boolean
+  updatedAt: string
+}
 
 export type LessonSession = {
   remaining: StudyEntry[]
@@ -72,6 +79,8 @@ export type LearningState = {
   lessonSets: LessonSet[]
   lessonImportance?: Partial<Record<string, { value: LessonImportance; updatedAt: string }>>
   lessonSessions?: Partial<Record<string, LessonSession>>
+  studyMistakes?: Partial<Record<string, StudyMistake>>
+  approachSize?: { value: ApproachSize; updatedAt: string }
   grammar: GrammarProgress
   reading: ReadingProgress
   activeDays: string[]

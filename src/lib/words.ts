@@ -5,6 +5,28 @@ type WordOptions = {
   lessonSetId?: string
 }
 
+function normalizeSearch(value: string) {
+  return value.toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim()
+}
+
+function foldSearch(value: string) {
+  return value.replace(/ß/g, 'ss').replace(/ё/g, 'е').replace(/[äöü]/g, (letter) => letter.normalize('NFD')[0])
+}
+
+function transliterateGerman(value: string) {
+  return value.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue')
+}
+
+export function matchesLessonWord(word: Word, query: string) {
+  const search = normalizeSearch(query)
+  return [word.raw, word.lemma, word.translation, word.forms].some((value) => {
+    if (!value) return false
+    const text = normalizeSearch(value)
+    return foldSearch(text).includes(foldSearch(search))
+      || foldSearch(transliterateGerman(text)).includes(foldSearch(transliterateGerman(search)))
+  })
+}
+
 function parseRawWord(raw: string) {
   const clean = raw.trim()
   const match = clean.match(/^(der|die|das)\s+/i)
