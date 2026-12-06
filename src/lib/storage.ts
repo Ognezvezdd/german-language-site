@@ -1,6 +1,19 @@
 import type { LearningState } from '../types'
 
 const STORAGE_KEY = 'klar-deutsch-state-v1'
+const ACCOUNT_CACHE_KEY = 'klar-deutsch-cache-owner-v1'
+
+export function loadAccountCache(): { userId: string; pending: boolean; cloudVersion?: string } | null {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNT_CACHE_KEY) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+export function saveAccountCache(userId: string, pending: boolean, cloudVersion?: string) {
+  localStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify({ userId, pending, cloudVersion }))
+}
 
 export const emptyState = (): LearningState => ({
   version: 1,

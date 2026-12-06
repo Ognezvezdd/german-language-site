@@ -80,6 +80,10 @@ function isConflict(error: unknown) {
   return Boolean(error && typeof error === 'object' && 'code' in error && Number(error.code) === 409)
 }
 
+function isMissingDocument(error: unknown) {
+  return Boolean(error && typeof error === 'object' && 'type' in error && error.type === 'document_not_found')
+}
+
 export async function getCurrentUser() {
   if (!appwriteConfigured) return null
   try {
@@ -108,21 +112,24 @@ export async function loadCloudState(userId: string): Promise<LearningState | nu
   try {
     const doc = await databases.getDocument<StateDocument>(databaseId, stateCollectionId, userId)
     return normalizeLearningState(JSON.parse(doc.payload) as Partial<LearningState>)
-  } catch {
-    return null
+  } catch (error) {
+    if (isMissingDocument(error)) return null
+    throw error
   }
 }
 
 export async function saveCloudState(userId: string, state: LearningState) {
+  const updatedAt = new Date().toISOString()
   const data = {
     userId,
-    payload: JSON.stringify({ ...state, lastSyncedAt: new Date().toISOString() }),
-    updatedAt: new Date().toISOString(),
+    payload: JSON.stringify({ ...state, lastSyncedAt: updatedAt }),
+    updatedAt,
   }
 
   try {
     await databases.updateDocument(databaseId, stateCollectionId, userId, data)
-  } catch {
+  } catch (error) {
+    if (!isMissingDocument(error)) throw error
     await databases.createDocument(
       databaseId,
       stateCollectionId,
@@ -135,6 +142,7 @@ export async function saveCloudState(userId: string, state: LearningState) {
       ],
     )
   }
+  return updatedAt
 }
 
 export async function loadSharedWords(): Promise<Word[]> {

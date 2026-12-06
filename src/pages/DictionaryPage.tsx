@@ -3,7 +3,9 @@ import { BookPlus, Check, ChevronRight, Download, Layers3, Search, SlidersHorizo
 import type { LearningStore } from '../hooks/useLearningStore'
 import type { Level, PageId, Word } from '../types'
 import { createCustomWord, parseWordImport } from '../lib/words'
+import { lessonWordImportance } from '../lib/study'
 import { Badge, Button, Card, Chip, EmptyState, Field, Modal, PageHeader, inputClass, textareaClass } from '../components/ui'
+import { WordImportance } from '../components/WordImportance'
 
 const parts = ['все', 'сущ.', 'глаг.', 'прил.', 'нареч.']
 const levels: ('все' | Level)[] = ['все', 'A1', 'A2', 'B1']
@@ -18,8 +20,8 @@ function speak(text: string) {
 }
 
 function WordTitle({ word, size = 'normal' }: { word: Word; size?: 'normal' | 'large' }) {
-  return <div className={`font-display font-semibold tracking-[-.01em] text-ink ${size === 'large' ? 'text-4xl sm:text-5xl' : 'text-xl sm:text-2xl'}`}>
-    {word.article && <span className="mr-2 text-accent">{word.article}</span>}{word.lemma}{word.plural && <span className="ml-1.5 text-muted">, {word.plural}</span>}
+  return <div lang="de" className={`hyphens-auto font-display font-semibold tracking-[-.01em] text-ink [overflow-wrap:anywhere] ${size === 'large' ? 'text-[clamp(1.75rem,9vw,2.25rem)] sm:text-5xl' : 'text-xl sm:text-2xl'}`}>
+    {word.article && <><span className="text-accent">{word.article}</span>{' '}</>}{word.lemma}{word.plural && <span className="text-muted">, {word.plural}</span>}
   </div>
 }
 
@@ -129,7 +131,7 @@ export function DictionaryPage({ store, navigate }: { store: LearningStore; navi
           const progress = state.review[word.id]
           return <button key={word.id} onClick={() => setSelected(word)} className="grid w-full grid-cols-[1fr_auto] items-center gap-3 border-b border-line px-4 py-4 text-left transition last:border-0 hover:bg-line/20 md:grid-cols-[70px_1.25fr_.6fr_1fr_100px] md:gap-4 md:px-5">
             <span className="hidden font-mono text-xs text-muted md:block">{word.rank > 9999 ? '—' : word.rank}</span>
-            <div><WordTitle word={word} /><p className="mt-1 text-xs text-muted md:hidden">{word.translation} · {word.partOfSpeech}</p></div>
+            <div className="min-w-0 [overflow-wrap:anywhere]"><WordTitle word={word} /><p className="mt-1 text-xs text-muted md:hidden">{word.translation} · {word.partOfSpeech}</p></div>
             <span className="hidden text-sm text-muted md:block">{word.partOfSpeech}</span><span className="hidden text-sm text-ink md:block">{word.translation}</span>
             <div className="flex items-center gap-2">{progress ? <Badge tone={progress.hard ? 'red' : 'green'}>{progress.hard ? 'сложное' : 'учу'}</Badge> : <Badge>новое</Badge>}<ChevronRight size={17} className="text-muted md:hidden" /></div>
           </button>
@@ -138,11 +140,12 @@ export function DictionaryPage({ store, navigate }: { store: LearningStore; navi
       {filtered.length > limit && <div className="mt-5 flex justify-center"><Button variant="secondary" onClick={() => setLimit((value) => value + 60)}>Показать ещё {Math.min(60, filtered.length - limit)}</Button></div>}
 
       <Modal open={Boolean(selected)} title="Карточка слова" onClose={() => setSelected(null)} wide>
-        {selected && <div>
-          <div className="flex items-start justify-between gap-4"><div><div className="mb-3 flex flex-wrap gap-2"><Badge tone="blue">{selected.level}</Badge><Badge>{selected.partOfSpeech}</Badge><Badge>ранг {selected.rank > 9999 ? 'добавлено' : selected.rank}</Badge></div><WordTitle word={selected} size="large" /></div><button onClick={() => speak(selected.lemma)} className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-line text-ink hover:bg-line/30" aria-label="Озвучить слово"><Speaker size={21} /></button></div>
+        {selected && <div className="[overflow-wrap:anywhere]">
+          <div className="flex items-start justify-between gap-4"><div className="min-w-0"><div className="mb-3 flex flex-wrap gap-2"><Badge tone="blue">{selected.level}</Badge><Badge>{selected.partOfSpeech}</Badge><Badge>ранг {selected.rank > 9999 ? 'добавлено' : selected.rank}</Badge></div><WordTitle word={selected} size="large" /></div><button onClick={() => speak(selected.lemma)} className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-line text-ink hover:bg-line/30" aria-label="Озвучить слово"><Speaker size={21} /></button></div>
+          {state.lessonSets.some((set) => set.wordIds.includes(selected.id)) && <div className="mt-4"><WordImportance value={lessonWordImportance(state, selected.id)} onChange={(value) => store.setWordImportance(selected.id, value)} /></div>}
           <div className="my-6 h-px bg-line" />
           <p className="text-2xl font-bold text-ink">{selected.translation}</p>
-          <div className="mt-6 rounded-2xl bg-paper p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div><p className="font-display text-2xl leading-snug text-ink">{selected.example}</p><p className="mt-2 text-sm leading-6 text-muted">{selected.exampleTranslation}</p></div><button onClick={() => speak(selected.example)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:text-ink"><Speaker size={18} /></button></div></div>
+          <div className="mt-6 rounded-2xl bg-paper p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p lang="de" className="font-display text-2xl leading-snug text-ink">{selected.example}</p><p className="mt-2 text-sm leading-6 text-muted">{selected.exampleTranslation}</p></div><button aria-label="Озвучить пример" onClick={() => speak(selected.example)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:text-ink"><Speaker size={18} /></button></div></div>
           {selected.forms && <div className="mt-4 flex items-start gap-4 border-t border-line pt-4"><span className="w-20 shrink-0 text-xs font-semibold uppercase tracking-wide text-muted">Формы</span><span className="text-sm font-medium text-ink">{selected.forms}</span></div>}
           <div className="mt-7 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button variant="secondary" onClick={() => setSelected(null)}>Закрыть</Button><Button onClick={() => { setSelected(null); navigate('study') }}>Учить в карточках <ChevronRight size={17} /></Button></div>
         </div>}

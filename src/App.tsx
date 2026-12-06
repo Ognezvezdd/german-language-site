@@ -12,52 +12,58 @@ import { LessonSetsPage } from './pages/LessonSetsPage'
 
 const validPages: PageId[] = ['home', 'words', 'lessons', 'study', 'grammar', 'reading', 'account']
 
-function pageFromHash(): PageId {
-  const value = window.location.hash.replace('#/', '') as PageId
-  return validPages.includes(value) ? value : 'home'
+function routeFromHash(hash: string) {
+  const [value, mode, setId, scope] = hash.replace('#/', '').split('/')
+  const page = validPages.includes(value as PageId) ? value as PageId : 'home'
+  return {
+    page,
+    today: page === 'study' && mode === 'today',
+    lessonSetId: page === 'study' && mode === 'lesson' ? setId : undefined,
+    lessonScope: (scope === 'difficult' ? 'difficult' : 'all') as LessonStudyScope,
+  }
 }
 
-export default function App() {
-  const store = useLearningStore()
-  const [page, setPageState] = useState<PageId>(pageFromHash)
-  const [lessonSetId, setLessonSetId] = useState<string | null>(null)
-  const [lessonScope, setLessonScope] = useState<LessonStudyScope>('all')
-  const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-  const dark = store.state.theme === 'dark' || (store.state.theme === 'system' && systemDark)
-
+function useLocationHash() {
+  const [hash, setHash] = useState(() => window.location.hash)
   useEffect(() => {
-    const update = () => setPageState(pageFromHash())
+    const update = () => setHash(window.location.hash)
     window.addEventListener('hashchange', update)
     return () => window.removeEventListener('hashchange', update)
   }, [])
 
-  function setPage(next: PageId) {
-    if (next === 'study') {
-      setLessonSetId(null)
-      setLessonScope('all')
-    }
-    if (page !== next) window.history.pushState(null, '', `#/${next}`)
-    setPageState(next)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+  function navigate(nextHash: string) {
+    if (window.location.hash !== nextHash) window.history.pushState(null, '', nextHash)
+    setHash(nextHash)
+    window.scrollTo(0, 0)
   }
+
+  return [hash, navigate] as const
+}
+
+export default function App() {
+  const store = useLearningStore()
+  const [hash, setHash] = useLocationHash()
+  const { page, today, lessonSetId, lessonScope } = routeFromHash(hash)
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+  const dark = store.state.theme === 'dark' || (store.state.theme === 'system' && systemDark)
 
   function startLessonStudy(setId: string, scope: LessonStudyScope = 'all') {
-    setLessonSetId(setId)
-    setLessonScope(scope)
-    if (page !== 'study') window.history.pushState(null, '', '#/study')
-    setPageState('study')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setHash(`#/study/lesson/${setId}/${scope}`)
   }
 
+  const setPage = (next: PageId) => setHash(`#/${next}`)
+  const startToday = () => setHash('#/study/today')
   function toggleTheme() {
     store.setState((current) => ({ ...current, theme: dark ? 'light' : 'dark' }))
   }
 
   return <Layout page={page} setPage={setPage} dark={dark} toggleTheme={toggleTheme} userName={store.user?.name || store.user?.email}>
-    {page === 'home' && <HomePage store={store} navigate={setPage} startLessonStudy={startLessonStudy} />}
+    {page === 'home' && <HomePage store={store} navigate={setPage} startToday={startToday} />}
     {page === 'words' && <DictionaryPage store={store} navigate={setPage} />}
     {page === 'lessons' && <LessonSetsPage store={store} startStudy={startLessonStudy} />}
-    {page === 'study' && <StudyPage store={store} lessonSetId={lessonSetId} lessonScope={lessonScope} openLessonSets={() => setPage('lessons')} />}
+    {page === 'study' && (store.restoring
+      ? <p role="status" className="text-sm text-muted">Загружаем прогресс…</p>
+      : <StudyPage key={hash} store={store} today={today} lessonSetId={lessonSetId} lessonScope={lessonScope} startToday={startToday} openLessonSets={() => setPage('lessons')} openHome={() => setPage('home')} />)}
     {page === 'grammar' && <GrammarPage store={store} />}
     {page === 'reading' && <ReadingPage store={store} />}
     {page === 'account' && <AccountPage store={store} />}

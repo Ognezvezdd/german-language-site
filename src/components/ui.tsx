@@ -32,7 +32,7 @@ export function PageHeader({ eyebrow, title, description, action, onBack }: { ey
       <div className="min-w-0">
         {onBack && <button onClick={onBack} className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-muted hover:text-ink"><ArrowLeft size={17} /> Назад</button>}
         {eyebrow && <p className="mb-2 text-xs font-bold uppercase tracking-[.16em] text-accent">{eyebrow}</p>}
-        <h1 className="font-display text-[2rem] font-semibold leading-[1.02] tracking-[-.02em] text-ink sm:text-4xl">{title}</h1>
+        <h1 className="font-display text-[2rem] font-semibold leading-[1.02] tracking-[-.02em] text-ink [overflow-wrap:anywhere] sm:text-4xl">{title}</h1>
         {description && <p className="mt-2 max-w-2xl text-sm leading-6 text-muted sm:text-base">{description}</p>}
       </div>
       {action && <div className="shrink-0">{action}</div>}

@@ -3,8 +3,10 @@ import { Archive, BookOpenCheck, CalendarDays, Clock3, Layers3, Plus, Sparkles }
 import type { LearningStore } from '../hooks/useLearningStore'
 import type { LessonSet, LessonStudyScope } from '../types'
 import { localDateKey } from '../lib/storage'
+import { lessonSessionKey, lessonWordImportance, orderLessonWords } from '../lib/study'
 import { parseWordImport } from '../lib/words'
 import { Badge, Button, Card, Chip, EmptyState, Field, Modal, PageHeader, Progress, inputClass, textareaClass } from '../components/ui'
+import { WordImportance } from '../components/WordImportance'
 
 function newId() {
   return `lesson-${typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`}`
@@ -24,6 +26,7 @@ function formatDate(value: string) {
 export function LessonSetsPage({ store, startStudy }: { store: LearningStore; startStudy: (setId: string, scope?: LessonStudyScope) => void }) {
   const { state, setState, words, markActive } = store
   const [createOpen, setCreateOpen] = useState(false)
+  const [editSetId, setEditSetId] = useState<string>()
   const [view, setView] = useState<'active' | 'archive'>('active')
   const [title, setTitle] = useState('Занятие с репетитором')
   const [lessonDate, setLessonDate] = useState(localDateKey())
@@ -31,6 +34,8 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
   const [error, setError] = useState('')
 
   const wordById = useMemo(() => new Map(words.map((word) => [word.id, word])), [words])
+  const editSet = state.lessonSets.find((set) => set.id === editSetId)
+  const [editWordIds, setEditWordIds] = useState<string[]>([])
   const visibleSets = useMemo(() => state.lessonSets
     .filter((set) => view === 'archive' ? set.archived : !set.archived)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()), [state.lessonSets, view])
@@ -94,28 +99,57 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
   }
 
   return <div className="animate-slide-up">
-    <PageHeader eyebrow="Личные наборы" title="После занятия" description="Собирай слова с репетитора в отдельные наборы, закрепляй их сразу и повторяй чаще в первые 48 часов." action={<Button aria-label="Новое занятие" onClick={() => setCreateOpen(true)} className="px-3.5 sm:px-4"><Plus size={18} /><span className="hidden sm:inline">Новое занятие</span></Button>} />
+    <PageHeader eyebrow="Личные наборы" title="После занятия" description="Добавляй слова с уроков и тренируй их короткими подходами. Новые наборы получают приоритет на 48 часов." action={<Button aria-label="Новое занятие" disabled={store.restoring} onClick={() => setCreateOpen(true)} className="px-3.5 sm:px-4"><Plus size={18} /><span className="hidden sm:inline">Новое занятие</span></Button>} />
 
     <Card className="mb-5 overflow-hidden border-sage/70 bg-sage/15 p-5 sm:p-6">
-      <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-sage/45"><BookOpenCheck size={21} /></div><div><p className="font-bold">Наборы остаются личными</p><p className="mt-1 text-sm leading-6 text-muted">Они синхронизируются с твоим аккаунтом, но не публикуются в общий словарь. После двух быстрых кругов слова переходят в обычный SM-2.</p></div></div>
+      <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-sage/45"><BookOpenCheck size={21} /></div><div><p className="font-bold">Наборы остаются личными</p><p className="mt-1 text-sm leading-6 text-muted">Слова, важность и прогресс синхронизируются через твой аккаунт. Архивные слова тоже попадают в «Сегодня».</p></div></div>
     </Card>
 
     <div className="mb-4 flex gap-2"><Chip active={view === 'active'} onClick={() => setView('active')}>Активные · {state.lessonSets.filter((set) => !set.archived).length}</Chip><Chip active={view === 'archive'} onClick={() => setView('archive')}>Архив · {state.lessonSets.filter((set) => set.archived).length}</Chip></div>
 
-    {!visibleSets.length ? <EmptyState icon={<Layers3 size={22} />} title={view === 'active' ? 'Наборов пока нет' : 'Архив пуст'} text={view === 'active' ? 'После следующего занятия вставь список слов — сайт сразу соберёт тренировку в двух направлениях.' : 'Завершённые наборы можно отправить сюда, не удаляя слова и прогресс.'} action={view === 'active' ? <Button onClick={() => setCreateOpen(true)}><Plus size={17} />Создать первый набор</Button> : undefined} /> : <div className="grid gap-4 lg:grid-cols-2">
+    {!visibleSets.length ? <EmptyState icon={<Layers3 size={22} />} title={view === 'active' ? 'Наборов пока нет' : 'Архив пуст'} text={view === 'active' ? 'После следующего занятия вставь список слов — сайт сразу соберёт тренировку в двух направлениях.' : 'Слова архивных наборов по-прежнему появляются в очереди «Сегодня».'} action={view === 'active' ? <Button disabled={store.restoring} onClick={() => setCreateOpen(true)}><Plus size={17} />Создать первый набор</Button> : undefined} /> : <div className="grid gap-4 lg:grid-cols-2">
       {visibleSets.map((set) => {
-        const setWords = set.wordIds.map((id) => wordById.get(id)).filter(Boolean)
+        const orderedIds = orderLessonWords(set.wordIds, state)
+        const setWords = orderedIds.flatMap((id) => wordById.get(id) ?? [])
+        const session = state.lessonSessions?.[lessonSessionKey(set.id, 'all')]
+        const difficultSession = state.lessonSessions?.[lessonSessionKey(set.id, 'difficult')]
         const progress = set.wordIds.length ? Math.round((set.masteredWordIds.length / set.wordIds.length) * 100) : 0
         const priority = new Date(set.priorityUntil).getTime() > Date.now()
         return <Card key={set.id} className="p-5 sm:p-6">
           <div className="flex items-start justify-between gap-3"><div><div className="flex flex-wrap items-center gap-2"><Badge tone={priority ? 'yellow' : 'neutral'}>{priorityLabel(set.priorityUntil)}</Badge>{!set.archived && <button type="button" onClick={() => addPriorityDay(set.id)} aria-label={`Продлить приоритет набора «${set.title}» на один день`} title="Добавить 1 день приоритета" className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-muted transition hover:border-ink/25 hover:text-ink active:scale-95"><Plus size={13} />1 день</button>}{set.practiceCount > 0 && <Badge tone="green">подходов: {set.practiceCount}</Badge>}</div><h2 className="mt-4 font-display text-2xl font-semibold">{set.title}</h2><p className="mt-1 flex items-center gap-2 text-xs font-medium text-muted"><CalendarDays size={14} />{formatDate(set.lessonDate)} · {set.wordIds.length} слов</p></div><button onClick={() => toggleArchive(set.id)} aria-label={set.archived ? 'Вернуть из архива' : 'В архив'} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:bg-line/30 hover:text-ink"><Archive size={17} /></button></div>
           <div className="mt-5"><div className="mb-2 flex justify-between text-xs font-semibold text-muted"><span>Закреплено {set.masteredWordIds.length} из {set.wordIds.length}</span><span>{progress}%</span></div><Progress value={progress} /></div>
-          <div className="mt-4 flex flex-wrap gap-1.5">{setWords.slice(0, 5).map((word) => <span key={word!.id} className="rounded-full bg-paper px-2.5 py-1 text-xs font-medium text-muted">{word!.article ? `${word!.article} ` : ''}{word!.lemma}</span>)}{setWords.length > 5 && <span className="rounded-full bg-paper px-2.5 py-1 text-xs font-medium text-muted">+{setWords.length - 5}</span>}</div>
+          <div className="mt-4 flex flex-wrap gap-1.5">{setWords.slice(0, 5).map((word) => <span key={word.id} className="max-w-full rounded-full bg-paper px-2.5 py-1 text-xs font-medium text-muted [overflow-wrap:anywhere]">{word.article ? `${word.article} ` : ''}{word.lemma}</span>)}{setWords.length > 5 && <span className="rounded-full bg-paper px-2.5 py-1 text-xs font-medium text-muted">+{setWords.length - 5}</span>}</div>
+          {session && session.remaining.length > 0 && <p className="mt-4 text-sm text-muted">В тренировке пройдено {session.answered} из {session.answered + session.remaining.length} карточек</p>}
           {set.lastPracticedAt && <p className="mt-4 flex items-center gap-2 text-xs text-muted"><Clock3 size={14} />Последний подход: {new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(set.lastPracticedAt))}</p>}
-          {!set.archived && <div className="mt-5 flex flex-col gap-2 sm:flex-row"><Button className="flex-1" onClick={() => startStudy(set.id)}><Sparkles size={17} />{set.practiceCount ? 'Повторить набор' : 'Закрепить сейчас'}</Button>{set.difficultWordIds.length > 0 && <Button variant="secondary" onClick={() => startStudy(set.id, 'difficult')}>Сложные · {set.difficultWordIds.length}</Button>}</div>}
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button className="basis-full" disabled={store.restoring} onClick={() => startStudy(set.id)}><Sparkles size={17} />{session?.remaining.length ? 'Продолжить набор' : set.practiceCount ? 'Повторить набор' : 'Закрепить сейчас'}</Button>
+            <Button variant="secondary" disabled={store.restoring} onClick={() => { setEditSetId(set.id); setEditWordIds(orderedIds) }}>Важность слов</Button>
+            {(set.difficultWordIds.length > 0 || difficultSession?.remaining.length) && <Button variant="secondary" disabled={store.restoring} onClick={() => startStudy(set.id, 'difficult')}>{difficultSession?.remaining.length ? 'Продолжить сложные' : `Сложные · ${set.difficultWordIds.length}`}</Button>}
+          </div>
         </Card>
       })}
     </div>}
+
+    <Modal open={Boolean(editSet)} title="Важность слов" onClose={() => setEditSetId(undefined)} wide>
+      {editSet && <>
+        <p className="mb-3 text-sm text-muted [overflow-wrap:anywhere]">{editSet.title}. Важность задаёт порядок слов внутри набора.</p>
+        <ul className="divide-y divide-line">
+          {editWordIds.map((id) => {
+            const word = wordById.get(id)
+            if (!word) return null
+            const label = [word.article, word.lemma].filter(Boolean).join(' ')
+            return <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <p lang="de" className="font-semibold">{label}</p>
+                <p className="text-sm text-muted">{word.translation}</p>
+              </div>
+              <WordImportance word={label} value={lessonWordImportance(state, id)} onChange={(value) => store.setWordImportance(id, value)} />
+            </li>
+          })}
+        </ul>
+        <Button className="mt-4 w-full sm:w-auto" onClick={() => setEditSetId(undefined)}>Готово</Button>
+      </>}
+    </Modal>
 
     <Modal open={createOpen} title="Новое занятие" onClose={() => setCreateOpen(false)} wide>
       <div className="grid gap-4 sm:grid-cols-2"><Field label="Название"><input className={inputClass} value={title} onChange={(event) => { setTitle(event.target.value); setError('') }} placeholder="Репетитор · Путешествия" /></Field><Field label="Дата"><input type="date" className={inputClass} value={lessonDate} onChange={(event) => setLessonDate(event.target.value)} /></Field></div>

@@ -1,17 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Models } from 'appwrite'
-import type { LearningState, Word } from '../types'
+import type { LearningState, LessonImportance, Word } from '../types'
 import { baseWords } from '../data/words.generated'
 import { appwriteConfigured, getCurrentUser, loadCloudState, loadSharedWords, publishSharedWords, saveCloudState } from '../lib/appwrite'
-import { loadLocalState, localDateKey, saveLocalState } from '../lib/storage'
+import { emptyState, loadAccountCache, loadLocalState, localDateKey, saveAccountCache, saveLocalState } from '../lib/storage'
+import { mergePendingStudyState } from '../lib/mergeStudyState'
 
 export function useLearningStore() {
   const [state, setState] = useState<LearningState>(loadLocalState)
   const [user, setUser] = useState<Models.User<Models.Preferences> | null>(null)
   const [sharedWords, setSharedWords] = useState<Word[]>([])
   const [cloudStatus, setCloudStatus] = useState<'local' | 'loading' | 'synced' | 'error'>('local')
+  const [restoring, setRestoring] = useState(appwriteConfigured)
+  const [cloudReady, setCloudReady] = useState(false)
   const hydrated = useRef(false)
-  const syncTimer = useRef<number | undefined>(undefined)
+  const lastSynced = useRef<LearningState | null>(null)
+  const cloudVersion = useRef<string>()
+  const saveQueue = useRef(Promise.resolve())
+  const saveRequest = useRef(0)
 
   const words = useMemo(() => {
     const byId = new Map<string, Word>()
@@ -27,22 +33,51 @@ export function useLearningStore() {
     })
   }, [])
 
+  const setWordImportance = useCallback((id: string, value: LessonImportance) => {
+    const updatedAt = new Date().toISOString()
+    setState((current) => {
+      if ((current.lessonImportance?.[id]?.value ?? 2) === value) return current
+      return { ...current, lessonImportance: { ...current.lessonImportance, [id]: { value, updatedAt } } }
+    })
+  }, [])
+
   const replaceFromCloud = useCallback(async (nextUser: Models.User<Models.Preferences>) => {
     setCloudStatus('loading')
     try {
-      const [cloud, shared] = await Promise.all([loadCloudState(nextUser.$id), loadSharedWords()])
-      if (cloud) setState(cloud)
-      setSharedWords(shared)
+      const cloud = await loadCloudState(nextUser.$id)
+      const cache = loadAccountCache()
+      cloudVersion.current = cloud?.lastSyncedAt
+      if (cloud) {
+        lastSynced.current = cloud
+        if (cache?.userId === nextUser.$id && cache.pending) {
+          setState((local) => mergePendingStudyState(cloud, { ...local, lastSyncedAt: cache.cloudVersion }))
+        } else {
+          setState(cloud)
+        }
+      } else if (cache && cache.userId !== nextUser.$id) {
+        setState(emptyState())
+      }
+      setCloudReady(true)
       setCloudStatus('synced')
+      setSharedWords(await loadSharedWords().catch(() => []))
     } catch {
       setCloudStatus('error')
     }
   }, [])
 
   const refreshUser = useCallback(async () => {
+    setRestoring(true)
+    setCloudReady(false)
+    ++saveRequest.current
+    await saveQueue.current
     const currentUser = await getCurrentUser()
     setUser(currentUser)
+    lastSynced.current = null
+    const cache = loadAccountCache()
+    cloudVersion.current = cache?.userId === currentUser?.$id ? cache?.cloudVersion : undefined
     if (currentUser) await replaceFromCloud(currentUser)
+    else setCloudStatus('local')
+    setRestoring(false)
     return currentUser
   }, [replaceFromCloud])
 
@@ -52,38 +87,66 @@ export function useLearningStore() {
     void refreshUser()
   }, [refreshUser])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     saveLocalState(state)
+    if (user && !restoring) {
+      const cache = loadAccountCache()
+      if (cloudReady || cache?.userId === user.$id) {
+        saveAccountCache(user.$id, lastSynced.current !== state, cloudVersion.current)
+      }
+    }
+  }, [state, user, restoring, cloudReady])
+
+  useEffect(() => {
     const root = document.documentElement
     const dark = state.theme === 'dark' || (state.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
     root.classList.toggle('dark', dark)
     const themeColor = document.querySelector('meta[name="theme-color"]')
     themeColor?.setAttribute('content', dark ? '#171917' : '#f5f2eb')
+  }, [state.theme])
 
-    if (!user || !appwriteConfigured) return
-    window.clearTimeout(syncTimer.current)
+  const enqueueSave = useCallback((userId: string, snapshot: LearningState) => {
+    const request = ++saveRequest.current
     setCloudStatus('loading')
-    syncTimer.current = window.setTimeout(async () => {
+    saveQueue.current = saveQueue.current.then(async () => {
+      if (request !== saveRequest.current) return
       try {
-        await saveCloudState(user.$id, state)
-        setCloudStatus('synced')
+        const cloud = await loadCloudState(userId)
+        if (request !== saveRequest.current) return
+        const stateToSave = cloud && cloud.lastSyncedAt !== cloudVersion.current
+          ? mergePendingStudyState(cloud, { ...snapshot, lastSyncedAt: cloudVersion.current })
+          : snapshot
+        const updatedAt = await saveCloudState(userId, stateToSave)
+        lastSynced.current = stateToSave
+        if (request === saveRequest.current) {
+          cloudVersion.current = updatedAt
+          if (stateToSave !== snapshot) setState((current) => current === snapshot ? stateToSave : current)
+          saveAccountCache(userId, false, updatedAt)
+          setCloudStatus('synced')
+        } else if (stateToSave === snapshot) {
+          cloudVersion.current = updatedAt
+          saveAccountCache(userId, true, updatedAt)
+        }
       } catch {
-        setCloudStatus('error')
+        if (request === saveRequest.current) setCloudStatus('error')
       }
-    }, 800)
-    return () => window.clearTimeout(syncTimer.current)
-  }, [state, user])
+    })
+    return saveQueue.current
+  }, [])
+
+  useEffect(() => {
+    if (!user || restoring || !cloudReady || lastSynced.current === state) return
+    void enqueueSave(user.$id, state)
+  }, [state, user, restoring, cloudReady, enqueueSave])
 
   const syncNow = useCallback(async () => {
-    if (!user) return
-    setCloudStatus('loading')
-    try {
-      await saveCloudState(user.$id, state)
-      setCloudStatus('synced')
-    } catch {
-      setCloudStatus('error')
+    if (!user || restoring) return
+    if (!cloudReady) {
+      await refreshUser()
+      return
     }
-  }, [state, user])
+    await enqueueSave(user.$id, state)
+  }, [state, user, restoring, cloudReady, enqueueSave, refreshUser])
 
   const publishWords = useCallback(async (nextWords: Word[]) => {
     if (!user || !nextWords.length) return 0
@@ -115,6 +178,8 @@ export function useLearningStore() {
     user,
     setUser,
     cloudStatus,
+    restoring,
+    setWordImportance,
     markActive,
     refreshUser,
     syncNow,

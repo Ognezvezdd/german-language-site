@@ -1,6 +1,15 @@
 export type Level = 'A1' | 'A2' | 'B1'
 export type PageId = 'home' | 'words' | 'lessons' | 'study' | 'grammar' | 'reading' | 'account'
 export type LessonStudyScope = 'all' | 'difficult'
+export type LessonImportance = 1 | 2 | 3
+
+export type StudyEntry = { id: string; direction: 'de-ru' | 'ru-de'; retry?: boolean }
+
+export type LessonSession = {
+  remaining: StudyEntry[]
+  answered: number
+  updatedAt: string
+}
 
 export type Word = {
   id: string
@@ -60,6 +69,8 @@ export type LearningState = {
   review: Record<string, ReviewProgress>
   customWords: Word[]
   lessonSets: LessonSet[]
+  lessonImportance?: Partial<Record<string, { value: LessonImportance; updatedAt: string }>>
+  lessonSessions?: Partial<Record<string, LessonSession>>
   grammar: GrammarProgress
   reading: ReadingProgress
   activeDays: string[]
