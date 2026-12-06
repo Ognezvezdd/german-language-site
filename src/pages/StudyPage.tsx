@@ -5,7 +5,6 @@ import type { DailyStudyMode, LearningState, LessonSet, LessonStudyScope, StudyE
 import { isDue, reviewCard, reviewLessonCard } from '../lib/sm2'
 import { dailyStudyIds, lessonIdByWord, lessonSessionKey, lessonWordImportance, orderLessons, orderLessonWords, recordLessonResult, recordMistake, shortApproachSize } from '../lib/study'
 import { Badge, Button, Card, Chip, EmptyState, PageHeader, Progress } from '../components/ui'
-import { WordImportance } from '../components/WordImportance'
 
 type Mode = DailyStudyMode | 'due' | 'new' | 'hard' | 'lesson'
 const entryFor = (id: string): StudyEntry => ({ id, direction: 'de-ru' })
@@ -210,7 +209,6 @@ export function StudyPage({ store, dailyMode, lessonSetId, lessonScope, startTod
       <Card className="min-h-[480px] overflow-hidden p-5 sm:min-h-[520px] sm:p-8">
         <div key={`${current.id}-${currentEntry.direction}-${displayIndex}`} className="flex min-h-[430px] flex-col animate-card-in sm:min-h-[456px]">
           <div className="flex items-center justify-between gap-3 [overflow-wrap:anywhere]"><div className="flex min-w-0 flex-wrap gap-2"><Badge>{current.partOfSpeech}</Badge>{(lessonMode || mistakePass) && <Badge tone="yellow">{reverse ? 'RU → DE' : 'DE → RU'}</Badge>}</div>{(!reverse || revealed) && <button onClick={() => speak(current.lemma)} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line text-muted hover:text-ink" aria-label="Озвучить"><Speaker size={19} /></button>}</div>
-          {sourceSet && <div className="mt-3"><WordImportance value={lessonWordImportance(state, current.id)} onChange={(value) => store.setWordImportance(current.id, value)} /></div>}
           <div className={`flex flex-1 flex-col justify-center ${revealed ? 'py-6' : 'py-10'}`}>
             <h2 lang={reverse ? 'ru' : 'de'} className={`hyphens-auto text-center font-semibold tracking-[-.025em] [overflow-wrap:anywhere] ${reverse ? 'text-3xl sm:text-4xl' : 'font-display text-[clamp(2rem,10vw,3rem)] sm:text-6xl'}`}>{reverse ? current.translation : cardLabel(current)}</h2>
             <div className="mt-7 rounded-2xl bg-paper p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div className="min-w-0 [overflow-wrap:anywhere]"><p lang={reverse ? 'ru' : 'de'} className={reverse ? 'text-base leading-7 text-muted' : 'font-display text-xl leading-relaxed sm:text-2xl'}>{reverse ? current.exampleTranslation : current.example}</p>{revealed && <p lang={reverse ? 'de' : 'ru'} className="mt-2 animate-slide-up text-sm leading-6 text-muted">{reverse ? current.example : current.exampleTranslation}</p>}</div>{(!reverse || revealed) && <button onClick={() => speak(current.example)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:text-ink" aria-label="Озвучить пример"><Speaker size={17} /></button>}</div></div>
