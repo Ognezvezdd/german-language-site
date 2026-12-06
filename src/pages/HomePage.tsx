@@ -1,18 +1,19 @@
 import { ArrowRight, BookOpenText, Brain, CalendarCheck2, Flame, GraduationCap, Sparkles, Target } from 'lucide-react'
 import type { LearningStore } from '../hooks/useLearningStore'
-import type { PageId } from '../types'
+import type { DailyStudyMode, PageId } from '../types'
 import { calculateStreak } from '../lib/storage'
-import { reviewedTodayCount, todayQueue, todayStudyLimit } from '../lib/study'
+import { reviewedTodayCount, shortApproachSize, todayQueue, todayStudyLimit } from '../lib/study'
 import { grammarTopics, readingTexts } from '../data/content'
 import { Badge, Button, Card, PageHeader, Progress } from '../components/ui'
 
 const dayNumber = () => Math.floor(Date.now() / 86_400_000)
 
-export function HomePage({ store, navigate, startToday }: { store: LearningStore; navigate: (page: PageId) => void; startToday: () => void }) {
+export function HomePage({ store, navigate, startToday }: { store: LearningStore; navigate: (page: PageId) => void; startToday: (mode?: DailyStudyMode) => void }) {
   const { state, words } = store
   const reviewedToday = reviewedTodayCount(state)
   const queue = todayQueue(words, state)
   const approachSize = Math.min(todayStudyLimit(state), queue.ids.length)
+  const dueCount = queue.ids.filter((id) => state.review[id]).length
   const learned = Object.values(state.review).filter((item) => item.repetitions > 0).length
   const hard = Object.values(state.review).filter((item) => item.hard).length
   const streak = calculateStreak(state.activeDays)
@@ -38,8 +39,12 @@ export function HomePage({ store, navigate, startToday }: { store: LearningStore
               <div className="hidden h-14 w-14 shrink-0 place-items-center rounded-2xl bg-ink text-paper sm:grid dark:bg-sage dark:text-[#152018]"><Brain size={25} /></div>
             </div>
             <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Button onClick={startToday} disabled={store.restoring || !approachSize}>{reviewedToday ? 'Продолжить' : 'Начать занятие'}</Button>
-              {approachSize > 0 && <span className="text-sm font-medium text-muted">В подходе: {approachSize}</span>}
+              <Button onClick={() => startToday('quick')} disabled={store.restoring || !approachSize}>{shortApproachSize} карточек</Button>
+              <Button variant="secondary" onClick={() => startToday()} disabled={store.restoring || !approachSize} title={`Карточек в подходе: ${approachSize}`}>Обычный подход</Button>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3">
+              <Button variant="ghost" className="-ml-2 px-2" onClick={() => startToday('review')} disabled={store.restoring || !dueCount}>Повторить знакомое</Button>
+              <span className="text-sm text-muted">{dueCount ? `Пора повторить: ${dueCount}` : 'Повторений пока нет'}</span>
             </div>
           </div>
         </Card>
@@ -47,7 +52,7 @@ export function HomePage({ store, navigate, startToday }: { store: LearningStore
         <Card className="p-5 sm:p-6">
           <div className="flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-[.15em] text-muted">Дневная цель</p><p className="mt-2 text-3xl font-bold">{reviewedToday}<span className="text-lg font-medium text-muted"> / {state.dailyGoal}</span></p></div><div className="grid h-12 w-12 place-items-center rounded-2xl bg-sun/45 text-ink"><Target size={22} /></div></div>
           <Progress value={goalPercent} className="mt-5" />
-          <p className="mt-3 text-xs leading-5 text-muted">{reviewedToday >= state.dailyGoal ? 'Цель выполнена. Sehr gut!' : `Осталось ${state.dailyGoal - reviewedToday} карточек — один короткий подход.`}</p>
+          <p className="mt-3 text-xs leading-5 text-muted">{reviewedToday >= state.dailyGoal ? 'Цель выполнена. Sehr gut!' : `До цели осталось: ${state.dailyGoal - reviewedToday}.`}</p>
         </Card>
       </div>
 

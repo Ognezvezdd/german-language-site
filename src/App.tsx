@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { LessonStudyScope, PageId } from './types'
+import type { DailyStudyMode, LessonStudyScope, PageId } from './types'
 import { useLearningStore } from './hooks/useLearningStore'
 import { Layout } from './components/Layout'
 import { HomePage } from './pages/HomePage'
@@ -15,9 +15,10 @@ const validPages: PageId[] = ['home', 'words', 'lessons', 'study', 'grammar', 'r
 function routeFromHash(hash: string) {
   const [value, mode, setId, scope] = hash.replace('#/', '').split('/')
   const page = validPages.includes(value as PageId) ? value as PageId : 'home'
+  const dailyMode: DailyStudyMode | undefined = page === 'study' && (mode === 'today' || mode === 'quick' || mode === 'review') ? mode : undefined
   return {
     page,
-    today: page === 'study' && mode === 'today',
+    dailyMode,
     lessonSetId: page === 'study' && mode === 'lesson' ? setId : undefined,
     lessonScope: (scope === 'difficult' ? 'difficult' : 'all') as LessonStudyScope,
   }
@@ -43,7 +44,7 @@ function useLocationHash() {
 export default function App() {
   const store = useLearningStore()
   const [hash, setHash] = useLocationHash()
-  const { page, today, lessonSetId, lessonScope } = routeFromHash(hash)
+  const { page, dailyMode, lessonSetId, lessonScope } = routeFromHash(hash)
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches
   const dark = store.state.theme === 'dark' || (store.state.theme === 'system' && systemDark)
 
@@ -52,7 +53,7 @@ export default function App() {
   }
 
   const setPage = (next: PageId) => setHash(`#/${next}`)
-  const startToday = () => setHash('#/study/today')
+  const startToday = (mode: DailyStudyMode = 'today') => setHash(`#/study/${mode}`)
   function toggleTheme() {
     store.setState((current) => ({ ...current, theme: dark ? 'light' : 'dark' }))
   }
@@ -63,7 +64,7 @@ export default function App() {
     {page === 'lessons' && <LessonSetsPage store={store} startStudy={startLessonStudy} />}
     {page === 'study' && (store.restoring
       ? <p role="status" className="text-sm text-muted">Загружаем прогресс…</p>
-      : <StudyPage key={hash} store={store} today={today} lessonSetId={lessonSetId} lessonScope={lessonScope} startToday={startToday} openLessonSets={() => setPage('lessons')} openHome={() => setPage('home')} />)}
+      : <StudyPage key={hash} store={store} dailyMode={dailyMode} lessonSetId={lessonSetId} lessonScope={lessonScope} startToday={startToday} openLessonSets={() => setPage('lessons')} openHome={() => setPage('home')} />)}
     {page === 'grammar' && <GrammarPage store={store} />}
     {page === 'reading' && <ReadingPage store={store} />}
     {page === 'account' && <AccountPage store={store} />}

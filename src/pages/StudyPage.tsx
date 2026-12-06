@@ -1,14 +1,18 @@
 import { useMemo, useState } from 'react'
 import { CheckCircle2, Layers3, RotateCcw, Speaker, Sparkles } from 'lucide-react'
 import type { LearningStore } from '../hooks/useLearningStore'
-import type { LearningState, LessonSet, LessonStudyScope, StudyEntry, Word } from '../types'
+import type { DailyStudyMode, LearningState, LessonSet, LessonStudyScope, StudyEntry, Word } from '../types'
 import { isDue, reviewCard, reviewLessonCard } from '../lib/sm2'
-import { lessonIdByWord, lessonSessionKey, lessonWordImportance, orderLessons, orderLessonWords, recordLessonResult, todayQueue, todayStudyLimit } from '../lib/study'
+import { dailyStudyIds, lessonIdByWord, lessonSessionKey, lessonWordImportance, orderLessons, orderLessonWords, recordLessonResult, recordMistake, shortApproachSize } from '../lib/study'
 import { Badge, Button, Card, Chip, EmptyState, PageHeader, Progress } from '../components/ui'
 import { WordImportance } from '../components/WordImportance'
 
-type Mode = 'today' | 'due' | 'new' | 'hard' | 'lesson'
+type Mode = DailyStudyMode | 'due' | 'new' | 'hard' | 'lesson'
 const entryFor = (id: string): StudyEntry => ({ id, direction: 'de-ru' })
+
+function isDailyMode(mode: Mode): mode is DailyStudyMode {
+  return mode === 'today' || mode === 'quick' || mode === 'review'
+}
 
 function speak(text: string) {
   if (!('speechSynthesis' in window)) return
@@ -23,9 +27,9 @@ function cardLabel(word: Word) {
   return <>{word.article && <><span className="text-accent">{word.article}</span>{' '}</>}{word.lemma}{word.plural && <span className="text-muted">, {word.plural}</span>}</>
 }
 
-export function StudyPage({ store, today, lessonSetId, lessonScope, startToday, openLessonSets, openHome }: {
+export function StudyPage({ store, dailyMode, lessonSetId, lessonScope, startToday, openLessonSets, openHome }: {
   store: LearningStore
-  today: boolean
+  dailyMode?: DailyStudyMode
   lessonSetId?: string
   lessonScope: LessonStudyScope
   startToday: () => void
@@ -38,49 +42,68 @@ export function StudyPage({ store, today, lessonSetId, lessonScope, startToday, 
   const dueCount = words.filter((word) => state.review[word.id] && isDue(state.review[word.id])).length
   const newCount = words.filter((word) => !state.review[word.id]).length
   const hardCount = words.filter((word) => state.review[word.id]?.hard).length
-  const initialMode: Mode = lessonSetId ? 'lesson' : today ? 'today' : dueCount ? 'due' : 'new'
+  const initialMode: Mode = lessonSetId ? 'lesson' : dailyMode ?? (dueCount ? 'due' : 'new')
   const sessionKey = lessonSet ? lessonSessionKey(lessonSet.id, lessonScope) : undefined
   const [mode, setMode] = useState<Mode>(initialMode)
   const [deck, setDeck] = useState<StudyEntry[]>(() => makeDeck(initialMode, words, state, lessonSet, lessonScope))
   const savedSession = sessionKey ? state.lessonSessions?.[sessionKey] : undefined
   const savedAnswered = savedSession?.remaining.length ? savedSession.answered : 0
   const [answeredBefore, setAnsweredBefore] = useState(savedAnswered)
-  const [approachLimit, setApproachLimit] = useState(() => todayStudyLimit(state))
   const [index, setIndex] = useState(0)
   const [revealed, setRevealed] = useState(false)
-  const [results, setResults] = useState({ again: 0, learned: 0 })
+  const [misses, setMisses] = useState(0)
+  const [mistakes, setMistakes] = useState<StudyEntry[]>([])
+  const [mistakePass, setMistakePass] = useState<{ deck: StudyEntry[]; index: number } | null>(null)
 
   function chooseMode(next: Mode) {
     if (next === 'lesson' && !lessonSet) {
       openLessonSets()
       return
     }
-    if (next === 'today' && !today) {
+    if (next === 'today' && dailyMode !== 'today') {
       startToday()
       return
     }
     setMode(next)
     setDeck(makeDeck(next, words, state, lessonSet, lessonScope))
     setAnsweredBefore(next === 'lesson' ? savedAnswered : 0)
-    setApproachLimit(todayStudyLimit(state))
     setIndex(0)
     setRevealed(false)
-    setResults({ again: 0, learned: 0 })
+    setMisses(0)
+    setMistakes([])
+    setMistakePass(null)
     window.scrollTo(0, 0)
   }
 
-  const currentEntry = deck[index]
+  const currentEntry = mistakePass ? mistakePass.deck[mistakePass.index] : deck[index]
   const current = words.find((word) => word.id === currentEntry?.id)
   const complete = deck.length > 0 && index >= deck.length
-  const paused = mode === 'lesson' && index >= approachLimit && !complete
-  const progress = deck.length ? (answeredBefore + index) / (answeredBefore + deck.length) * 100 : 0
-  const reverse = mode === 'lesson' && currentEntry?.direction === 'ru-de'
+  const paused = mode === 'lesson' && index >= shortApproachSize && !complete
+  const lessonMode = mode === 'lesson'
+  const daily = isDailyMode(mode)
+  const displayIndex = mistakePass?.index ?? index
+  const displayTotal = mistakePass?.deck.length ?? (lessonMode ? Math.min(shortApproachSize, deck.length) : deck.length)
+  const progress = displayTotal ? displayIndex / displayTotal * 100 : 0
+  const reverse = currentEntry?.direction === 'ru-de'
   const sourceSet = state.lessonSets.find((set) => set.id === lessonByWord.get(current?.id ?? ''))
-  const nextToday = mode === 'today' && complete && todayQueue(words, state).ids.length > 0
+  const canContinue = !daily || ((complete || paused) && dailyStudyIds(mode, words, state).length > 0)
+
+  function startMistakePass() {
+    setMistakePass({ deck: mistakes, index: 0 })
+    setRevealed(false)
+    window.scrollTo(0, 0)
+  }
 
   function rate(quality: number) {
     if (!current || !currentEntry) return
-    const lessonMode = mode === 'lesson'
+    setMistakes((previous) => recordMistake(previous, currentEntry, quality))
+    if (mistakePass) {
+      const next = mistakePass.index + 1
+      setMistakePass(next < mistakePass.deck.length ? { ...mistakePass, index: next } : null)
+      setRevealed(false)
+      window.scrollTo(0, 0)
+      return
+    }
     const finalRound = currentEntry.direction === 'ru-de'
     const repeat = lessonMode && finalRound && quality < 3 && !currentEntry.retry
     const nextDeck: StudyEntry[] = repeat ? [...deck, { ...currentEntry, retry: true }] : deck
@@ -117,64 +140,76 @@ export function StudyPage({ store, today, lessonSetId, lessonScope, startToday, 
       }
     })
     markActive()
-    setResults((previous) => ({ again: previous.again + (quality < 3 ? 1 : 0), learned: previous.learned + (quality >= 3 ? 1 : 0) }))
+    if (quality < 3) setMisses((previous) => previous + 1)
     setIndex((value) => value + 1)
     setRevealed(false)
     window.scrollTo(0, 0)
   }
 
-  const pageTitle = mode === 'today' ? 'Карточки на сегодня' : mode === 'lesson' && lessonSet ? lessonSet.title : 'Карточки'
-  const pageDescription = mode === 'lesson' ? 'Сначала немецкий → русский, затем русский → немецкий. Можно продолжить с места остановки.' : 'Открой ответ и оцени, насколько легко вспомнилось слово.'
+  const pageTitle = mistakePass ? 'Работа над ошибками'
+    : mode === 'review' ? 'Повторить знакомое'
+    : mode === 'quick' ? 'Быстрый подход'
+    : mode === 'today' ? 'Карточки на сегодня'
+    : lessonMode && lessonSet ? lessonSet.title : 'Карточки'
+  const pageDescription = mistakePass ? 'Вспомни сложные слова из подхода. Следующие даты повторения сохраняются.'
+    : lessonMode ? 'По 5 карточек за подход. Сначала немецкий → русский, затем русский → немецкий.'
+    : mode === 'review' ? 'Слова, которые уже пора повторить. Сначала идут слова из занятий.'
+    : 'Открой ответ и оцени, насколько легко вспомнилось слово.'
 
   return <div className="animate-slide-up">
     <PageHeader
-      eyebrow={mode === 'lesson' ? 'Закрепление после занятия' : 'Интервальные повторения · SM-2'}
+      eyebrow={mistakePass ? 'Дополнительная практика' : lessonMode ? 'Закрепление после занятия' : 'Интервальные повторения · SM-2'}
       title={pageTitle}
       description={pageDescription}
-      action={mode === 'lesson' ? <Button variant="secondary" onClick={openLessonSets} aria-label="Все наборы"><Layers3 size={17} /><span className="hidden sm:inline">Все наборы</span></Button> : undefined}
+      action={mistakePass
+        ? <Button variant="secondary" onClick={() => { setMistakePass(null); setRevealed(false); window.scrollTo(0, 0) }}>К итогу</Button>
+        : lessonMode ? <Button variant="secondary" onClick={openLessonSets} aria-label="Все наборы"><Layers3 size={17} /><span className="hidden sm:inline">Все наборы</span></Button> : undefined}
     />
-    <div className="scrollbar-none -mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+    {!mistakePass && <div className="scrollbar-none -mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
       <Chip active={mode === 'today'} onClick={() => chooseMode('today')}>Сегодня</Chip>
       <Chip active={mode === 'due'} onClick={() => chooseMode('due')}>К повторению · {dueCount}</Chip>
       <Chip active={mode === 'new'} onClick={() => chooseMode('new')}>Новые · {newCount}</Chip>
       <Chip active={mode === 'hard'} onClick={() => chooseMode('hard')}>Сложные · {hardCount}</Chip>
       <Chip active={mode === 'lesson'} onClick={() => chooseMode('lesson')}>После занятия</Chip>
-    </div>
+    </div>}
 
     {!deck.length ? <EmptyState
       icon={mode === 'lesson' ? <Layers3 size={22} /> : <CheckCircle2 size={22} />}
-      title={mode === 'hard' ? 'Сложных слов пока нет' : mode === 'lesson' ? 'Нет карточек для тренировки' : mode === 'new' ? 'Новые слова закончились' : 'Готовых карточек пока нет'}
+      title={mode === 'review' ? 'Все знакомые слова повторены' : mode === 'hard' ? 'Сложных слов пока нет' : mode === 'lesson' ? 'Нет карточек для тренировки' : mode === 'new' ? 'Новые слова закончились' : 'Готовых карточек пока нет'}
       text={mode === 'lesson' ? 'Открой список наборов, чтобы выбрать, что повторить.' : 'Новые слова и карточки с подошедшим сроком появятся в очереди «Сегодня».'}
       action={mode === 'lesson' ? <Button onClick={openLessonSets}>К наборам</Button> : <Button onClick={openHome}>На главную</Button>}
-    /> : complete || paused ? <Card className="mx-auto max-w-2xl p-7 text-center sm:p-10">
+    /> : !mistakePass && (complete || paused) ? <Card className="mx-auto max-w-2xl p-7 text-center sm:p-10">
       <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-sage/40"><Sparkles size={28} /></div>
       <h2 className="mt-5 font-display text-3xl font-semibold">Подход завершён</h2>
       <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
         {paused
           ? `Ответы сохранены. В наборе осталось карточек: ${deck.length - index}.`
-          : mode === 'lesson'
+          : lessonMode
           ? `Пройдено карточек: ${answeredBefore + deck.length}. Сложных слов в наборе: ${lessonSet?.difficultWordIds.length ?? 0}.`
-          : `Карточек: ${deck.length}. Вспомнились: ${results.learned}. Требуют повторения: ${results.again}.`}
+          : `Ответы сохранены: ${index} из ${deck.length}.`}
       </p>
-      <div className="mt-7 flex flex-col justify-center gap-2 sm:flex-row">
-        {(mode !== 'today' || nextToday) && <Button variant="secondary" onClick={() => chooseMode(mode)}><RotateCcw size={17} />Ещё один подход</Button>}
+      {misses > 0 && mistakes.length === 0 && <p className="mt-2 text-sm text-muted">Все ошибки этого подхода разобраны.</p>}
+      <div className="mt-7 flex flex-col flex-wrap justify-center gap-2 sm:flex-row">
+        {mistakes.length > 0 && <Button onClick={startMistakePass}>Повторить ошибки · {mistakes.length}</Button>}
+        {canContinue && <Button variant="secondary" onClick={() => chooseMode(mode)}><RotateCcw size={17} />Ещё один подход</Button>}
         {mode === 'lesson' && <Button onClick={openLessonSets}>К наборам</Button>}
-        {mode === 'today' && <Button onClick={openHome}>На главную</Button>}
+        {daily && <Button variant="ghost" onClick={openHome}>На главную</Button>}
       </div>
     </Card> : current && <div className="mx-auto max-w-3xl">
       <div className="mb-3 flex items-center justify-between gap-2 px-1 text-xs font-semibold text-muted">
-        <span className="shrink-0">{answeredBefore + index + 1} из {answeredBefore + deck.length}</span>
+        <span className="shrink-0">{displayIndex + 1} из {displayTotal}</span>
         <span className="min-w-0 text-right [overflow-wrap:anywhere]">
-          {mode === 'lesson'
+          {mistakePass ? sourceSet?.title ?? 'Повтор ошибки'
+            : lessonMode
             ? currentEntry.retry ? 'Повтор ошибки' : reverse ? 'Круг 2 · вспомнить' : 'Круг 1 · понять'
-            : mode === 'today' ? sourceSet?.title ?? (current.custom ? 'Добавленные слова' : 'Частотный словарь')
+            : daily ? sourceSet?.title ?? (current.custom ? 'Добавленные слова' : 'Частотный словарь')
             : mode === 'due' ? 'Повторение' : mode === 'hard' ? 'Сложные слова' : 'Новые слова'}
         </span>
       </div>
       <Progress value={progress} className="mb-4" />
       <Card className="min-h-[480px] overflow-hidden p-5 sm:min-h-[520px] sm:p-8">
-        <div key={`${current.id}-${currentEntry.direction}-${index}`} className="flex min-h-[430px] flex-col animate-card-in sm:min-h-[456px]">
-          <div className="flex items-center justify-between gap-3 [overflow-wrap:anywhere]"><div className="flex min-w-0 flex-wrap gap-2"><Badge tone="blue">{current.level}</Badge><Badge>{current.partOfSpeech}</Badge>{mode === 'lesson' && <Badge tone="yellow">{reverse ? 'RU → DE' : 'DE → RU'}</Badge>}</div>{(!reverse || revealed) && <button onClick={() => speak(current.lemma)} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line text-muted hover:text-ink" aria-label="Озвучить"><Speaker size={19} /></button>}</div>
+        <div key={`${current.id}-${currentEntry.direction}-${displayIndex}`} className="flex min-h-[430px] flex-col animate-card-in sm:min-h-[456px]">
+          <div className="flex items-center justify-between gap-3 [overflow-wrap:anywhere]"><div className="flex min-w-0 flex-wrap gap-2"><Badge tone="blue">{current.level}</Badge><Badge>{current.partOfSpeech}</Badge>{(lessonMode || mistakePass) && <Badge tone="yellow">{reverse ? 'RU → DE' : 'DE → RU'}</Badge>}</div>{(!reverse || revealed) && <button onClick={() => speak(current.lemma)} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line text-muted hover:text-ink" aria-label="Озвучить"><Speaker size={19} /></button>}</div>
           {sourceSet && <div className="mt-3"><WordImportance value={lessonWordImportance(state, current.id)} onChange={(value) => store.setWordImportance(current.id, value)} /></div>}
           <div className={`flex flex-1 flex-col justify-center ${revealed ? 'py-6' : 'py-10'}`}>
             <h2 lang={reverse ? 'ru' : 'de'} className={`hyphens-auto text-center font-semibold tracking-[-.025em] [overflow-wrap:anywhere] ${reverse ? 'text-3xl sm:text-4xl' : 'font-display text-[clamp(2rem,10vw,3rem)] sm:text-6xl'}`}>{reverse ? current.translation : cardLabel(current)}</h2>
@@ -183,9 +218,9 @@ export function StudyPage({ store, today, lessonSetId, lessonScope, startToday, 
             {revealed && <div className="mt-8 animate-slide-up [overflow-wrap:anywhere]"><div className="h-px bg-line" /><div lang={reverse ? 'de' : 'ru'} className="mt-7 hyphens-auto text-center text-2xl font-bold sm:text-3xl">{reverse ? cardLabel(current) : current.translation}</div>{current.forms && <p className="mt-5 text-center text-sm text-muted"><span className="mr-2 font-semibold uppercase tracking-wide">Формы</span>{current.forms}</p>}</div>}
           </div>
           {!revealed ? <Button onClick={() => setRevealed(true)} className="w-full py-3.5">Показать ответ</Button> : <div><p className="mb-2 text-center text-xs font-medium text-muted">Насколько легко вспомнилось?</p><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <button onClick={() => rate(0)} className="rounded-2xl border border-red-200 bg-red-50 px-2 py-3 text-sm font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-900 dark:bg-red-950/35 dark:text-red-300"><span className="block">Снова</span><span className="mt-1 block text-[10px] font-medium opacity-70">через 10 мин</span></button>
+            <button onClick={() => rate(0)} className="rounded-2xl border border-red-200 bg-red-50 px-2 py-3 text-sm font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-900 dark:bg-red-950/35 dark:text-red-300"><span className="block">Снова</span><span className="mt-1 block text-[10px] font-medium opacity-70">{mistakePass ? 'не вспомнил' : 'через 10 мин'}</span></button>
             <button onClick={() => rate(2)} className="rounded-2xl border border-amber-200 bg-amber-50 px-2 py-3 text-sm font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-300"><span className="block">Сложно</span><span className="mt-1 block text-[10px] font-medium opacity-70">нужно повторить</span></button>
-            <button onClick={() => rate(4)} className="rounded-2xl border border-sage bg-sage/20 px-2 py-3 text-sm font-semibold text-ink transition hover:bg-sage/35"><span className="block">Хорошо</span><span className="mt-1 block text-[10px] font-medium opacity-60">{mode === 'lesson' ? reverse ? 'завтра' : 'через 4 часа' : 'по плану'}</span></button>
+            <button onClick={() => rate(4)} className="rounded-2xl border border-sage bg-sage/20 px-2 py-3 text-sm font-semibold text-ink transition hover:bg-sage/35"><span className="block">Хорошо</span><span className="mt-1 block text-[10px] font-medium opacity-60">{mistakePass ? 'вспомнил' : lessonMode ? reverse ? 'завтра' : 'через 4 часа' : 'по плану'}</span></button>
             <button onClick={() => rate(5)} className="rounded-2xl border border-sky-200 bg-sky-50 px-2 py-3 text-sm font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-900 dark:bg-sky-950/35 dark:text-sky-300"><span className="block">Легко</span><span className="mt-1 block text-[10px] font-medium opacity-70">уверенно</span></button>
           </div></div>}
         </div>
@@ -209,7 +244,7 @@ function lessonDeck(set: LessonSet, scope: LessonStudyScope, state: LearningStat
 
 function makeDeck(mode: Mode, words: Word[], state: LearningState, lessonSet: LessonSet | undefined, scope: LessonStudyScope): StudyEntry[] {
   if (mode === 'lesson') return lessonSet ? lessonDeck(lessonSet, scope, state, new Set(words.map((word) => word.id))) : []
-  if (mode === 'today') return todayQueue(words, state).ids.slice(0, todayStudyLimit(state)).map(entryFor)
+  if (isDailyMode(mode)) return dailyStudyIds(mode, words, state).map(entryFor)
   const { review } = state
   const lessonOrder = new Map(orderLessons(state.lessonSets).flatMap((set) => orderLessonWords(set.wordIds, state)).map((id, index) => [id, index]))
   const compareLessons = (a: Word, b: Word) => (lessonOrder.get(a.id) ?? Infinity) - (lessonOrder.get(b.id) ?? Infinity)

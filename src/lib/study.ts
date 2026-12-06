@@ -1,5 +1,7 @@
-import type { LearningState, LessonSet, LessonStudyScope, Word } from '../types'
+import type { DailyStudyMode, LearningState, LessonSet, LessonStudyScope, StudyEntry, Word } from '../types'
 import { localDateKey } from './storage'
+
+export const shortApproachSize = 5
 
 export function lessonWordImportance(state: LearningState, id: string) {
   return state.lessonImportance?.[id]?.value ?? 2
@@ -50,6 +52,19 @@ export function reviewedTodayCount(state: LearningState, today = localDateKey())
 export function todayStudyLimit(state: LearningState) {
   const remaining = state.dailyGoal - reviewedTodayCount(state)
   return remaining > 0 ? remaining : Math.min(state.dailyGoal, 8)
+}
+
+export function dailyStudyIds(mode: DailyStudyMode, words: Word[], state: LearningState) {
+  const { ids } = todayQueue(words, state)
+  if (mode === 'review') return ids.filter((id) => state.review[id]).slice(0, shortApproachSize)
+  return ids.slice(0, mode === 'quick' ? shortApproachSize : todayStudyLimit(state))
+}
+
+export function recordMistake(mistakes: StudyEntry[], entry: StudyEntry, quality: number) {
+  const index = mistakes.findIndex(({ id, direction }) => id === entry.id && direction === entry.direction)
+  if (index < 0 && quality < 3) return [...mistakes, { id: entry.id, direction: entry.direction }]
+  if (index >= 0 && quality >= 3) return mistakes.filter((_, position) => position !== index)
+  return mistakes
 }
 
 export function recordLessonResult(set: LessonSet, wordId: string, quality: number, final: boolean) {

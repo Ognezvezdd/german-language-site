@@ -2,6 +2,7 @@ export type Level = 'A1' | 'A2' | 'B1'
 export type PageId = 'home' | 'words' | 'lessons' | 'study' | 'grammar' | 'reading' | 'account'
 export type LessonStudyScope = 'all' | 'difficult'
 export type LessonImportance = 1 | 2 | 3
+export type DailyStudyMode = 'today' | 'quick' | 'review'
 
 export type StudyEntry = { id: string; direction: 'de-ru' | 'ru-de'; retry?: boolean }
 
