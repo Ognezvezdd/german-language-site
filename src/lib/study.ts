@@ -57,8 +57,12 @@ export function todayQueue(words: Word[], state: LearningState, now = Date.now()
   }
   // Keep the daily plan moving while allowing due retries in the explicit review mode.
   const ranked = new Set([...remaining, ...dueIds])
-  const lessonIds = orderLessons(state.lessonSets, now).flatMap((set) =>
-    orderLessonWords(set.wordIds, state).filter((id) => ranked.delete(id)))
+  const lessonIds = orderLessons(state.lessonSets, now).flatMap((set) => {
+    // At the same importance, cover new lesson words before circling back to due cards.
+    const newFirst = [...set.wordIds].sort((a, b) => Number(Boolean(state.review[a]?.lastReviewedAt))
+      - Number(Boolean(state.review[b]?.lastReviewedAt)))
+    return orderLessonWords(newFirst, state).filter((id) => ranked.delete(id))
+  })
   const otherIds = words.filter((word) => ranked.has(word.id)).sort((a, b) => {
     const reviewA = state.review[a.id]
     const reviewB = state.review[b.id]

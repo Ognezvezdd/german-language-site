@@ -9,6 +9,12 @@ import { WordImportance } from '../components/WordImportance'
 
 const parts = ['все', 'сущ.', 'глаг.', 'прил.', 'нареч.']
 const levels: ('все' | Level)[] = ['все', 'A1', 'A2', 'B1']
+const reviewDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+
+function formatReviewDate(value?: string) {
+  const timestamp = Date.parse(value ?? '')
+  return Number.isFinite(timestamp) ? reviewDate.format(timestamp) : undefined
+}
 
 function speak(text: string) {
   if (!('speechSynthesis' in window)) return
@@ -34,6 +40,9 @@ export function DictionaryPage({ store, navigate }: { store: LearningStore; navi
   const [sort, setSort] = useState<'rank' | 'alpha'>('rank')
   const [limit, setLimit] = useState(60)
   const [selected, setSelected] = useState<Word | null>(null)
+  const selectedReview = selected ? state.review[selected.id] : undefined
+  const lastReviewed = formatReviewDate(selectedReview?.lastReviewedAt)
+  const nextReview = formatReviewDate(selectedReview?.dueAt)
   const [addOpen, setAddOpen] = useState(false)
   const [addMode, setAddMode] = useState<'manual' | 'import'>('import')
   const [notice, setNotice] = useState('')
@@ -145,6 +154,10 @@ export function DictionaryPage({ store, navigate }: { store: LearningStore; navi
           {state.lessonSets.some((set) => set.wordIds.includes(selected.id)) && <div className="mt-4"><WordImportance value={lessonWordImportance(state, selected.id)} onChange={(value) => store.setWordImportance(selected.id, value)} /></div>}
           <div className="my-6 h-px bg-line" />
           <p className="text-2xl font-bold text-ink">{selected.translation}</p>
+          {(lastReviewed || nextReview) && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+            {lastReviewed && <span>Последний ответ · {lastReviewed}</span>}
+            {nextReview && <span>Повтор по плану · {nextReview}</span>}
+          </div>}
           <div className="mt-6 rounded-2xl bg-paper p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><p lang="de" className="font-display text-2xl leading-snug text-ink">{selected.example}</p><p className="mt-2 text-sm leading-6 text-muted">{selected.exampleTranslation}</p></div><button aria-label="Озвучить пример" onClick={() => speak(selected.example)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:text-ink"><Speaker size={18} /></button></div></div>
           {selected.forms && <div className="mt-4 flex items-start gap-4 border-t border-line pt-4"><span className="w-20 shrink-0 text-xs font-semibold uppercase tracking-wide text-muted">Формы</span><span className="text-sm font-medium text-ink">{selected.forms}</span></div>}
           <div className="mt-7 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button variant="secondary" onClick={() => setSelected(null)}>Закрыть</Button><Button onClick={() => { setSelected(null); navigate('study') }}>Учить в карточках <ChevronRight size={17} /></Button></div>

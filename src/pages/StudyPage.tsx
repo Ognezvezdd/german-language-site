@@ -102,6 +102,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
   const displayTotal = mistakePass?.deck.length ?? (lessonMode ? Math.min(approachSize, deck.length) : quickOffset + deck.length)
   const progress = displayTotal ? displayIndex / displayTotal * 100 : 0
   const reverse = currentEntry?.direction === 'ru-de'
+  const scheduledReview = daily && Boolean(current && state.review[current.id]?.lastReviewedAt)
   const sourceSet = state.lessonSets.find((set) => set.id === lessonByWord.get(current?.id ?? ''))
   const pendingCount = mode === 'mistakes' ? pendingStudyMistakes(state, words).length : 0
   const canContinue = mode === 'mistakes' ? pendingCount > 0 : !daily || (complete && dailyStudyIds(mode, words, state).length > 0)
@@ -229,6 +230,10 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
           ? `Пройдено карточек: ${answeredBefore + deck.length}. Сложных слов в наборе: ${lessonSet?.difficultWordIds.length ?? 0}.`
           : `Ответы сохранены: ${quickOffset + index} из ${quickOffset + deck.length}.`}
       </p>
+      {store.user && store.cloudStatus === 'error' && <div className="mx-auto mt-4 flex max-w-md flex-wrap items-center justify-center gap-2 text-sm text-muted" role="status">
+        <span>Ответы сохранены на этом устройстве. Синхронизация не завершилась.</span>
+        <Button variant="secondary" onClick={() => void store.syncNow()}>Повторить синхронизацию</Button>
+      </div>}
       {mode !== 'mistakes' && misses > 0 && mistakes.length === 0 && <p className="mt-2 text-sm text-muted">Все ошибки этого подхода разобраны.</p>}
       <div className="mt-7 flex flex-col flex-wrap justify-center gap-2 sm:flex-row">
         {mistakes.length > 0 && <Button onClick={startMistakePass}>Повторить ошибки · {mistakes.length}</Button>}
@@ -243,7 +248,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
           {reviewingMistakes ? sourceSet?.title ?? 'Повтор ошибки'
             : lessonMode
             ? currentEntry.retry ? 'Повтор ошибки' : reverse ? 'Круг 2 · вспомнить' : 'Круг 1 · понять'
-            : daily ? sourceSet?.title ?? (current.custom ? 'Добавленные слова' : 'Частотный словарь')
+            : daily ? [sourceSet?.title ?? (current.custom ? 'Добавленные слова' : 'Частотный словарь'), scheduledReview ? 'Повтор по плану' : 'Новое слово'].join(' · ')
             : mode === 'due' ? 'Повторение' : mode === 'hard' ? 'Сложные слова' : 'Новые слова'}
         </span>
       </div>

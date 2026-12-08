@@ -128,3 +128,27 @@ test('a stale cloud copy cannot reset a newer locally saved review or reopen a f
   }
   assert.equal(restoreSavedReviews(cloud, emptyState()), cloud)
 })
+
+test('new lesson words of the same importance precede a due repeat in the next day’s quick approach', () => {
+  const now = new Date(2026, 11, 8, 15)
+  const state = {
+    ...emptyState(),
+    lessonSets: [{
+      id: 'lesson', lessonDate: '2026-12-06', createdAt: first, priorityUntil: new Date(2026, 11, 9).toISOString(),
+      wordIds: ['w7', 'w1', 'w8', 'w9', 'w10', 'w11', 'w12'], difficultWordIds: [], masteredWordIds: ['w7'], practiceCount: 0,
+    }],
+    lessonImportance: Object.fromEntries(['w7', 'w8', 'w9', 'w10', 'w11', 'w12'].map((id) => [id, { value: 3, updatedAt: first }])),
+    review: {
+      w7: {
+        ...newReviewProgress(),
+        repetitions: 1,
+        interval: 1,
+        lastReviewedAt: new Date(2026, 11, 7, 0, 3).toISOString(),
+        dueAt: new Date(2026, 11, 8, 0, 3).toISOString(),
+      },
+    },
+  }
+  assert.deepEqual(dailyStudyIds('quick', words, state, +now), ['w8', 'w9', 'w10', 'w11', 'w12'])
+  assert.deepEqual(dailyStudyIds('review', words, state, +now), ['w7'])
+  assert.deepEqual(todayQueue(words, state, +now).ids.slice(0, 7), ['w8', 'w9', 'w10', 'w11', 'w12', 'w7', 'w1'])
+})
