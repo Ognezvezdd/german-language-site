@@ -107,13 +107,13 @@ export function quickStudyPlan(ids: string[], state: LearningState, day = localD
   return { ids: ids.slice(0, size), answered: 0 }
 }
 
-export function updateStudyMistakes(state: LearningState, { id, direction }: StudyEntry, quality: number, updatedAt: string) {
+export function updateStudyMistakes(state: LearningState, { id, direction, practiceOnly }: StudyEntry, quality: number, updatedAt: string) {
   const key = `${direction}:${id}`
   const pending = quality < 3
   const current = state.studyMistakes?.[key]
   if (!pending && !current?.pending) return state.studyMistakes
   // Keep the latest resolution so an older device cannot restore an answered mistake.
-  return { ...state.studyMistakes, [key]: { id, direction, pending, updatedAt } }
+  return { ...state.studyMistakes, [key]: { id, direction, practiceOnly, pending, updatedAt } }
 }
 
 export function pendingStudyMistakes(state: LearningState, words: Word[]) {
@@ -121,18 +121,17 @@ export function pendingStudyMistakes(state: LearningState, words: Word[]) {
   return Object.values(state.studyMistakes ?? {})
     .filter((entry): entry is StudyMistake => Boolean(entry?.pending && available.has(entry.id)))
     .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-    .map(({ id, direction }) => ({ id, direction }))
+    .map(({ id, direction, practiceOnly }) => practiceOnly ? { id, direction, practiceOnly } : { id, direction })
 }
 
 export function recordMistake(mistakes: StudyEntry[], entry: StudyEntry, quality: number) {
   const index = mistakes.findIndex(({ id, direction }) => id === entry.id && direction === entry.direction)
-  if (index < 0 && quality < 3) return [...mistakes, { id: entry.id, direction: entry.direction }]
+  if (index < 0 && quality < 3) return [...mistakes, entry]
   if (index >= 0 && quality >= 3) return mistakes.filter((_, position) => position !== index)
   return mistakes
 }
 
-export function recordLessonResult(set: LessonSet, wordId: string, quality: number, final: boolean) {
-  if (!final && quality >= 3) return set
+export function recordLessonResult(set: LessonSet, wordId: string, quality: number) {
   const recalled = quality >= 3
   const difficult = new Set(set.difficultWordIds)
   const mastered = new Set(set.masteredWordIds)

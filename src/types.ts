@@ -6,9 +6,9 @@ export type DailyStudyMode = 'today' | 'quick' | 'review'
 export type HomeStudyMode = DailyStudyMode | 'mistakes'
 export type ApproachSize = 5 | 8 | 12
 
-export type StudyEntry = { id: string; direction: 'de-ru' | 'ru-de'; retry?: boolean }
+export type StudyEntry = { id: string; direction: 'de-ru' | 'ru-de'; retry?: boolean; practiceOnly?: boolean }
 
-export type StudyMistake = Pick<StudyEntry, 'id' | 'direction'> & {
+export type StudyMistake = Pick<StudyEntry, 'id' | 'direction' | 'practiceOnly'> & {
   pending: boolean
   updatedAt: string
 }

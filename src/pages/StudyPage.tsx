@@ -2,13 +2,19 @@ import { useMemo, useState } from 'react'
 import { CheckCircle2, Layers3, RotateCcw, Speaker, Sparkles } from 'lucide-react'
 import type { LearningStore } from '../hooks/useLearningStore'
 import type { DailyStudyMode, HomeStudyMode, LearningState, LessonSet, LessonStudyScope, StudyEntry, Word } from '../types'
-import { isDue, reviewCard, reviewLessonCard } from '../lib/sm2'
+import { isDue, reviewCard, reviewTimingLabel, type ReviewRating } from '../lib/review'
 import { dailyStudyIds, lessonIdByWord, lessonSessionKey, lessonWordImportance, orderLessons, orderLessonWords, pendingStudyMistakes, quickStudyPlan, recordLessonResult, recordMistake, shortApproachSize, todayQueue, updateStudyMistakes } from '../lib/study'
 import { localDateKey } from '../lib/storage'
 import { Badge, Button, Card, Chip, EmptyState, PageHeader, Progress } from '../components/ui'
 
 type Mode = HomeStudyMode | 'due' | 'new' | 'hard' | 'lesson'
 const entryFor = (id: string): StudyEntry => ({ id, direction: 'de-ru' })
+const ratings: { value: ReviewRating; label: string; color: string }[] = [
+  { value: 0, label: 'Забыл', color: 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/35 dark:text-red-300' },
+  { value: 2, label: 'С трудом', color: 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-300' },
+  { value: 4, label: 'Знаю', color: 'border-sage bg-sage/20 text-ink hover:bg-sage/35' },
+  { value: 5, label: 'Легко', color: 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 dark:border-sky-900 dark:bg-sky-950/35 dark:text-sky-300' },
+]
 
 function isDailyMode(mode: Mode): mode is DailyStudyMode {
   return mode === 'today' || mode === 'quick' || mode === 'review'
@@ -102,6 +108,8 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
   const displayTotal = mistakePass?.deck.length ?? (lessonMode ? Math.min(approachSize, deck.length) : quickOffset + deck.length)
   const progress = displayTotal ? displayIndex / displayTotal * 100 : 0
   const reverse = currentEntry?.direction === 'ru-de'
+  const updatesSchedule = !currentEntry?.practiceOnly && (!lessonMode || reverse)
+  const currentReview = current && state.review[current.id]
   const scheduledReview = daily && Boolean(current && state.review[current.id]?.lastReviewedAt)
   const sourceSet = state.lessonSets.find((set) => set.id === lessonByWord.get(current?.id ?? ''))
   const pendingCount = mode === 'mistakes' ? pendingStudyMistakes(state, words).length : 0
@@ -113,14 +121,25 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
     window.scrollTo(0, 0)
   }
 
-  function rate(quality: number) {
+  function rate(quality: ReviewRating) {
     if (!current || !currentEntry) return
-    const updatedAt = new Date().toISOString()
-    if (mode !== 'mistakes') setMistakes((previous) => recordMistake(previous, currentEntry, quality))
+    const now = new Date()
+    const updatedAt = now.toISOString()
+    const mistakeEntry = updatesSchedule ? currentEntry : { ...currentEntry, practiceOnly: true }
+    if (mode !== 'mistakes') setMistakes((previous) => recordMistake(previous, mistakeEntry, quality))
     if (reviewingMistakes) {
       setState((previous) => {
-        const studyMistakes = updateStudyMistakes(previous, currentEntry, quality, updatedAt)
-        return studyMistakes === previous.studyMistakes ? previous : { ...previous, studyMistakes }
+        const studyMistakes = updateStudyMistakes(previous, mistakeEntry, quality, updatedAt)
+        const review = updatesSchedule ? reviewCard(previous.review[current.id], quality, now) : undefined
+        if (!review) return studyMistakes === previous.studyMistakes ? previous : { ...previous, studyMistakes }
+        return {
+          ...previous,
+          studyMistakes,
+          review: { ...previous.review, [current.id]: review },
+          lessonSets: sourceSet ? previous.lessonSets.map((set) => set.id === sourceSet.id
+            ? { ...recordLessonResult(set, current.id, quality), lastPracticedAt: updatedAt }
+            : set) : previous.lessonSets,
+        }
       })
       if (mistakePass) {
         const next = mistakePass.index + 1
@@ -134,14 +153,12 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       window.scrollTo(0, 0)
       return
     }
-    const finalRound = currentEntry.direction === 'ru-de'
-    const repeat = lessonMode && finalRound && quality < 3 && !currentEntry.retry
+    const repeat = lessonMode && reverse && quality < 3 && !currentEntry.retry
     const nextDeck: StudyEntry[] = repeat ? [...deck, { ...currentEntry, retry: true }] : deck
     const remaining = nextDeck.slice(index + 1)
     if (repeat) setApproach((previous) => ({ ...previous, deck: nextDeck }))
     setState((previous) => {
-      const previousReview = previous.review[current.id]
-      const review = lessonMode ? reviewLessonCard(previousReview, quality, finalRound) : reviewCard(previousReview, quality)
+      const review = updatesSchedule ? reviewCard(previous.review[current.id], quality, now) : undefined
       let lessonSessions = previous.lessonSessions
       if (lessonMode && sessionKey) {
         lessonSessions = {
@@ -149,15 +166,15 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
           [sessionKey]: {
             remaining,
             answered: answeredBefore + index + 1,
-            updatedAt: review.lastReviewedAt ?? new Date().toISOString(),
+            updatedAt,
           },
         }
       }
       const setId = lessonMode ? lessonSetId : sourceSet?.id
       return {
         ...previous,
-        review: { ...previous.review, [current.id]: review },
-        studyMistakes: updateStudyMistakes(previous, currentEntry, quality, updatedAt),
+        review: review ? { ...previous.review, [current.id]: review } : previous.review,
+        studyMistakes: updateStudyMistakes(previous, mistakeEntry, quality, updatedAt),
         lessonSessions,
         quickSession: mode === 'quick' ? {
           day: approach.day,
@@ -168,10 +185,10 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
         } : previous.quickSession,
         lessonSets: setId ? previous.lessonSets.map((set) => {
           if (set.id !== setId) return set
-          const result = recordLessonResult(set, current.id, quality, !lessonMode || finalRound)
+          const result = review ? recordLessonResult(set, current.id, quality) : set
           return {
             ...result,
-            lastPracticedAt: review.lastReviewedAt,
+            lastPracticedAt: updatedAt,
             practiceCount: set.practiceCount + Number(lessonMode && remaining.length === 0),
           }
         }) : previous.lessonSets,
@@ -189,14 +206,14 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
     : mode === 'quick' ? 'Быстрый подход'
     : mode === 'today' ? 'Карточки на сегодня'
     : lessonMode && lessonSet ? lessonSet.title : 'Карточки'
-  const pageDescription = reviewingMistakes ? 'Сложные ответы останутся в списке. Даты обычных повторений сохранятся.'
-    : lessonMode ? `Карточек за подход: ${approachSize}. Сначала немецкий → русский, затем русский → немецкий.`
+  const pageDescription = reviewingMistakes ? 'Сложные ответы останутся в списке. Срок следующего повтора указан на кнопке.'
+    : lessonMode ? `Карточек за подход: ${approachSize}. Первый круг — тренировка, во втором ответ назначает повтор.`
     : mode === 'review' ? 'Слова, которые уже пора повторить. Сначала идут слова из занятий.'
     : 'Открой ответ и оцени, насколько легко вспомнилось слово.'
 
   return <div className="animate-slide-up">
     <PageHeader
-      eyebrow={reviewingMistakes ? 'Дополнительная практика' : lessonMode ? 'Закрепление после занятия' : 'Интервальные повторения · SM-2'}
+      eyebrow={reviewingMistakes ? 'Дополнительная практика' : lessonMode ? 'Закрепление после занятия' : 'Интервальные повторения'}
       title={pageTitle}
       description={pageDescription}
       action={mistakePass
@@ -215,7 +232,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
     {!deck.length ? <EmptyState
       icon={mode === 'lesson' ? <Layers3 size={22} /> : <CheckCircle2 size={22} />}
       title={mode === 'mistakes' ? 'Ошибок для разбора нет' : mode === 'review' ? 'Все знакомые слова повторены' : mode === 'hard' ? 'Сложных слов пока нет' : mode === 'lesson' ? 'Нет карточек для тренировки' : mode === 'new' ? 'Новые слова закончились' : 'Готовых карточек пока нет'}
-      text={mode === 'mistakes' ? 'Здесь появятся карточки с ответами «Снова» и «Сложно».'
+      text={mode === 'mistakes' ? 'Здесь появятся карточки с ответами «Забыл» и «С трудом».'
         : mode === 'lesson' ? 'Открой список наборов, чтобы выбрать, что повторить.' : 'Новые слова и карточки с подошедшим сроком появятся в очереди «Сегодня».'}
       action={mode === 'lesson' ? <Button onClick={openLessonSets}>К наборам</Button> : <Button onClick={openHome}>На главную</Button>}
     /> : !mistakePass && (complete || paused) ? <Card className="mx-auto max-w-2xl p-7 text-center sm:p-10">
@@ -263,10 +280,13 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
             {revealed && <div className="mt-8 animate-slide-up [overflow-wrap:anywhere]"><div className="h-px bg-line" /><div lang={reverse ? 'de' : 'ru'} className="mt-7 hyphens-auto text-center text-2xl font-bold sm:text-3xl">{reverse ? cardLabel(current) : current.translation}</div>{current.forms && <p className="mt-5 text-center text-sm text-muted"><span className="mr-2 font-semibold uppercase tracking-wide">Формы</span>{current.forms}</p>}</div>}
           </div>
           {!revealed ? <Button onClick={() => setRevealed(true)} className="w-full py-3.5">Показать ответ</Button> : <div><p className="mb-2 text-center text-xs font-medium text-muted">Насколько легко вспомнилось?</p><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <button onClick={() => rate(0)} className="rounded-2xl border border-red-200 bg-red-50 px-2 py-3 text-sm font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-900 dark:bg-red-950/35 dark:text-red-300"><span className="block">Снова</span><span className="mt-1 block text-[10px] font-medium opacity-70">{reviewingMistakes ? 'не вспомнил' : 'через 10 мин'}</span></button>
-            <button onClick={() => rate(2)} className="rounded-2xl border border-amber-200 bg-amber-50 px-2 py-3 text-sm font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/35 dark:text-amber-300"><span className="block">Сложно</span><span className="mt-1 block text-[10px] font-medium opacity-70">нужно повторить</span></button>
-            <button onClick={() => rate(4)} className="rounded-2xl border border-sage bg-sage/20 px-2 py-3 text-sm font-semibold text-ink transition hover:bg-sage/35"><span className="block">Хорошо</span><span className="mt-1 block text-[10px] font-medium opacity-60">{reviewingMistakes ? 'вспомнил' : lessonMode ? reverse ? 'завтра' : 'через 4 часа' : 'по плану'}</span></button>
-            <button onClick={() => rate(5)} className="rounded-2xl border border-sky-200 bg-sky-50 px-2 py-3 text-sm font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-900 dark:bg-sky-950/35 dark:text-sky-300"><span className="block">Легко</span><span className="mt-1 block text-[10px] font-medium opacity-70">уверенно</span></button>
+            {ratings.map(({ value, label, color }) => <button key={value} onClick={() => rate(value)}
+              className={`rounded-2xl border px-2 py-3 text-sm font-semibold transition ${color}`}>
+              <span className="block">{label}</span>
+              {updatesSchedule && <span className="mt-1 block text-xs font-medium opacity-70">
+                {reviewTimingLabel(currentReview, reviewCard(currentReview, value))}
+              </span>}
+            </button>)}
           </div></div>}
         </div>
       </Card>

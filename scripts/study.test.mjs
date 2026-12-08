@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 // Load the browser-independent study modules on the same Node versions as the app.
 const modules = {}
-for (const name of ['storage', 'study', 'mergeStudyState', 'sm2', 'words']) {
+for (const name of ['storage', 'study', 'mergeStudyState', 'review', 'words']) {
   const source = await readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -18,7 +18,7 @@ for (const name of ['storage', 'study', 'mergeStudyState', 'sm2', 'words']) {
 const { emptyState, localDateKey, normalizeLearningState } = modules['./storage']
 const { dailyStudyIds, pendingStudyMistakes, quickStudyPlan, shortApproachSize, todayQueue, updateStudyMistakes } = modules['./study']
 const { mergePendingStudyState, restoreSavedReviews } = modules['./mergeStudyState']
-const { newReviewProgress } = modules['./sm2']
+const { newReviewProgress, reviewCard, reviewTimingLabel } = modules['./review']
 const { matchesLessonWord } = modules['./words']
 
 const first = '2020-12-07T08:00:00.000Z'
@@ -151,4 +151,45 @@ test('new lesson words of the same importance precede a due repeat in the next d
   assert.deepEqual(dailyStudyIds('quick', words, state, +now), ['w8', 'w9', 'w10', 'w11', 'w12'])
   assert.deepEqual(dailyStudyIds('review', words, state, +now), ['w7'])
   assert.deepEqual(todayQueue(words, state, +now).ids.slice(0, 7), ['w8', 'w9', 'w10', 'w11', 'w12', 'w7', 'w1'])
+})
+
+test('new answers schedule the same intervals the buttons show', () => {
+  const now = new Date(2026, 11, 8, 15)
+  for (const [rating, days, label] of [[4, 3, 'через 3 дня'], [5, 7, 'через 7 дней'], [2, 1, 'завтра']]) {
+    const result = reviewCard(undefined, rating, now)
+    const due = new Date(2026, 11, 8 + days, 15)
+    assert.equal(result.dueAt, due.toISOString())
+    assert.equal(result.lastReviewedAt, now.toISOString())
+    assert.equal(reviewTimingLabel(undefined, result), label)
+  }
+  const retry = reviewCard(undefined, 0, now)
+  assert.equal(Date.parse(retry.dueAt) - +now, 600_000)
+  assert.equal(reviewTimingLabel(undefined, retry), 'через 10 мин')
+})
+
+test('scheduled successes grow the interval and a successful early practice preserves it', () => {
+  const start = new Date(2026, 11, 8, 15)
+  let review = reviewCard(undefined, 4, start)
+  for (const interval of [7, 14, 30, 60]) {
+    review = reviewCard(review, 4, new Date(review.dueAt))
+    assert.equal(review.interval, interval)
+  }
+  const early = new Date(Date.parse(review.dueAt) - 60_000)
+  for (const rating of [4, 5]) {
+    assert.deepEqual(reviewCard(review, rating, early), { ...review, lastReviewedAt: early.toISOString() })
+  }
+  const difficult = reviewCard(review, 2, early)
+  assert(difficult.hard)
+  assert.equal(difficult.interval, 1)
+  assert.equal(reviewCard(difficult, 4, early).interval, 3)
+})
+
+test('old lesson warmups and one-day schedules enter the new intervals without resetting saved dates', () => {
+  const now = new Date(2026, 11, 8, 15)
+  const legacy = { ...newReviewProgress(), repetitions: 2, interval: 1, dueAt: new Date(2026, 11, 9, 15).toISOString() }
+  assert.equal(reviewCard(legacy, 4, now).dueAt, legacy.dueAt)
+  assert.equal(reviewCard(legacy, 4, new Date(legacy.dueAt)).interval, 3)
+  assert.equal(reviewCard({ ...legacy, interval: 0 }, 5, now).interval, 7)
+  const practice = { ...german, practiceOnly: true }
+  assert.deepEqual(pendingStudyMistakes(answer(emptyState(), practice, 0, first), words), [practice])
 })
