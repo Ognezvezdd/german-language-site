@@ -43,11 +43,23 @@ export function orderLessons(sets: LessonSet[], now = Date.now()) {
 }
 
 export function todayQueue(words: Word[], state: LearningState, now = Date.now()) {
-  const available = (id: string) => !state.review[id] || Date.parse(state.review[id].dueAt) <= now
-  const remaining = new Set(words.filter((word) => available(word.id)).map((word) => word.id))
+  const today = localDateKey(new Date(now))
+  const dueIds = new Set<string>()
+  const remaining = new Set<string>()
+  for (const { id } of words) {
+    const review = state.review[id]
+    if (!review) {
+      remaining.add(id)
+    } else if (Date.parse(review.dueAt) <= now) {
+      dueIds.add(id)
+      if (!review.lastReviewedAt || localDateKey(new Date(review.lastReviewedAt)) !== today) remaining.add(id)
+    }
+  }
+  // Keep the daily plan moving while allowing due retries in the explicit review mode.
+  const ranked = new Set([...remaining, ...dueIds])
   const lessonIds = orderLessons(state.lessonSets, now).flatMap((set) =>
-    orderLessonWords(set.wordIds, state).filter((id) => remaining.delete(id)))
-  const otherIds = words.filter((word) => remaining.has(word.id)).sort((a, b) => {
+    orderLessonWords(set.wordIds, state).filter((id) => ranked.delete(id)))
+  const otherIds = words.filter((word) => ranked.has(word.id)).sort((a, b) => {
     const reviewA = state.review[a.id]
     const reviewB = state.review[b.id]
     return Number(Boolean(a.custom)) - Number(Boolean(b.custom))
@@ -55,7 +67,12 @@ export function todayQueue(words: Word[], state: LearningState, now = Date.now()
       || (reviewA && reviewB ? Date.parse(reviewA.dueAt) - Date.parse(reviewB.dueAt) : 0)
       || a.rank - b.rank
   }).map((word) => word.id)
-  return { ids: [...lessonIds, ...otherIds], lessonCount: lessonIds.length }
+  const ordered = [...lessonIds, ...otherIds]
+  return {
+    ids: ordered.filter((id) => remaining.has(id)),
+    lessonCount: lessonIds.filter((id) => remaining.has(id)).length,
+    reviewIds: ordered.filter((id) => dueIds.has(id)),
+  }
 }
 
 export function reviewedTodayCount(state: LearningState, today = localDateKey()) {
@@ -63,16 +80,27 @@ export function reviewedTodayCount(state: LearningState, today = localDateKey())
     lastReviewedAt && localDateKey(new Date(lastReviewedAt)) === today).length
 }
 
-export function todayStudyLimit(state: LearningState) {
-  const remaining = state.dailyGoal - reviewedTodayCount(state)
+export function todayStudyLimit(state: LearningState, today = localDateKey()) {
+  const remaining = state.dailyGoal - reviewedTodayCount(state, today)
   return remaining > 0 ? remaining : Math.min(state.dailyGoal, 8)
 }
 
-export function dailyStudyIds(mode: DailyStudyMode, words: Word[], state: LearningState) {
-  const { ids } = todayQueue(words, state)
+export function dailyStudyIds(mode: DailyStudyMode, words: Word[], state: LearningState, now = Date.now()) {
+  const { ids, reviewIds } = todayQueue(words, state, now)
+  if (mode === 'review') return reviewIds.slice(0, shortApproachSize(state))
+  if (mode === 'quick') return quickStudyPlan(ids, state, localDateKey(new Date(now))).ids
+  return ids.slice(0, todayStudyLimit(state, localDateKey(new Date(now))))
+}
+
+export function quickStudyPlan(ids: string[], state: LearningState, day = localDateKey()) {
   const size = shortApproachSize(state)
-  if (mode === 'review') return ids.filter((id) => state.review[id]).slice(0, size)
-  return ids.slice(0, mode === 'quick' ? size : todayStudyLimit(state))
+  const saved = state.quickSession
+  if (saved?.day === day && saved.size === size && saved.remaining.length) {
+    const available = new Set(ids)
+    const remaining = saved.remaining.map(({ id }) => id).filter((id) => available.has(id))
+    if (remaining.length) return { ids: remaining, answered: saved.answered }
+  }
+  return { ids: ids.slice(0, size), answered: 0 }
 }
 
 export function updateStudyMistakes(state: LearningState, { id, direction }: StudyEntry, quality: number, updatedAt: string) {

@@ -19,6 +19,11 @@ export type LessonSession = {
   updatedAt: string
 }
 
+export type QuickStudySession = LessonSession & {
+  day: string
+  size: ApproachSize
+}
+
 export type Word = {
   id: string
   rank: number
@@ -79,6 +84,7 @@ export type LearningState = {
   lessonSets: LessonSet[]
   lessonImportance?: Partial<Record<string, { value: LessonImportance; updatedAt: string }>>
   lessonSessions?: Partial<Record<string, LessonSession>>
+  quickSession?: QuickStudySession
   studyMistakes?: Partial<Record<string, StudyMistake>>
   approachSize?: { value: ApproachSize; updatedAt: string }
   grammar: GrammarProgress

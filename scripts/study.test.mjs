@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 // Load the browser-independent study modules on the same Node versions as the app.
 const modules = {}
-for (const name of ['storage', 'study', 'mergeStudyState', 'words']) {
+for (const name of ['storage', 'study', 'mergeStudyState', 'sm2', 'words']) {
   const source = await readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -15,9 +15,10 @@ for (const name of ['storage', 'study', 'mergeStudyState', 'words']) {
   modules[`./${name}`] = exports
 }
 
-const { emptyState, normalizeLearningState } = modules['./storage']
-const { dailyStudyIds, pendingStudyMistakes, shortApproachSize, todayQueue, updateStudyMistakes } = modules['./study']
-const { mergePendingStudyState } = modules['./mergeStudyState']
+const { emptyState, localDateKey, normalizeLearningState } = modules['./storage']
+const { dailyStudyIds, pendingStudyMistakes, quickStudyPlan, shortApproachSize, todayQueue, updateStudyMistakes } = modules['./study']
+const { mergePendingStudyState, restoreSavedReviews } = modules['./mergeStudyState']
+const { newReviewProgress } = modules['./sm2']
 const { matchesLessonWord } = modules['./words']
 
 const first = '2020-12-07T08:00:00.000Z'
@@ -77,4 +78,53 @@ test('lesson search supports Russian translations and German keyboard variants',
     assert(matchesLessonWord(word, query), query)
   }
   for (const query of ['большои', 'билет', 'ankommen']) assert(!matchesLessonWord(word, query), query)
+})
+
+test('a same-day retry stays out of the daily plan and is available for targeted review', () => {
+  const answeredAt = new Date(2026, 11, 8, 10)
+  const dueAt = new Date(2026, 11, 8, 10, 10)
+  const state = {
+    ...emptyState(),
+    lessonSets: [{
+      id: 'lesson', lessonDate: '2026-12-08', createdAt: answeredAt.toISOString(), priorityUntil: third,
+      wordIds: ['w7', 'w8'], difficultWordIds: [], masteredWordIds: [], practiceCount: 0,
+    }],
+    lessonImportance: { w7: { value: 3, updatedAt: answeredAt.toISOString() } },
+    review: { w7: { ...newReviewProgress(), lastReviewedAt: answeredAt.toISOString(), dueAt: dueAt.toISOString() } },
+  }
+  assert.deepEqual(dailyStudyIds('quick', words, state, +dueAt), ['w8', 'w0', 'w1', 'w2', 'w3'])
+  assert(!dailyStudyIds('today', words, state, +dueAt).includes('w7'))
+  assert.deepEqual(dailyStudyIds('review', words, state, +dueAt - 1), [])
+  assert.deepEqual(dailyStudyIds('review', words, state, +dueAt), ['w7'])
+  assert.equal(dailyStudyIds('quick', words, state, +new Date(2026, 11, 9))[0], 'w7')
+})
+
+test('a short approach resumes only with unanswered cards and starts fresh after completion', () => {
+  const now = new Date(2026, 11, 8, 10)
+  const day = localDateKey(now)
+  const session = { day, size: 5, remaining: [german, other], answered: 3, updatedAt: now.toISOString() }
+  const state = { ...emptyState(), quickSession: session }
+  const available = words.map(({ id }) => id)
+  assert.deepEqual(quickStudyPlan(available, state, day), { ids: ['w7', 'w8'], answered: 3 })
+  assert.deepEqual(quickStudyPlan(available.filter((id) => id !== 'w7'), state, day), { ids: ['w8'], answered: 3 })
+  assert.deepEqual(quickStudyPlan(available, { ...state, quickSession: { ...session, remaining: [] } }, day),
+    { ids: available.slice(0, 5), answered: 0 })
+  assert.deepEqual(quickStudyPlan(available, state, localDateKey(new Date(2026, 11, 9))),
+    { ids: available.slice(0, 5), answered: 0 })
+  assert.equal(quickStudyPlan(available, { ...state, approachSize: { value: 8, updatedAt: third } }, day).ids.length, 8)
+})
+
+test('a stale cloud copy cannot reset a newer locally saved review or reopen a finished approach', () => {
+  const oldReview = { ...newReviewProgress(), lastReviewedAt: first, dueAt: second }
+  const newReview = { ...oldReview, lastReviewedAt: second, dueAt: third }
+  const session = { day: '2020-12-07', size: 5, remaining: [german], answered: 4, updatedAt: first }
+  const completed = { ...session, remaining: [], answered: 5, updatedAt: second }
+  const cloud = { ...emptyState(), review: { w7: oldReview, w8: newReview }, quickSession: session }
+  const local = { ...emptyState(), review: { w7: newReview, w8: oldReview }, quickSession: completed }
+  for (const merge of [restoreSavedReviews, mergePendingStudyState]) {
+    const restored = merge(cloud, local)
+    assert.deepEqual(restored.review, { w7: newReview, w8: newReview })
+    assert.deepEqual(restored.quickSession, completed)
+  }
+  assert.equal(restoreSavedReviews(cloud, emptyState()), cloud)
 })

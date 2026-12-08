@@ -1,4 +1,4 @@
-import type { LearningState } from '../types'
+import type { LearningState, QuickStudySession } from '../types'
 
 function mergeLatest<T>(cloud: Partial<Record<string, T>>, local: Partial<Record<string, T>>, timestamp: (entry: T) => string) {
   const merged = { ...cloud }
@@ -7,6 +7,18 @@ function mergeLatest<T>(cloud: Partial<Record<string, T>>, local: Partial<Record
     if (incoming && (!saved || timestamp(incoming) > timestamp(saved))) merged[key] = incoming
   }
   return merged
+}
+
+function latestQuickSession(cloud?: QuickStudySession, local?: QuickStudySession) {
+  if (!local || (cloud && cloud.updatedAt >= local.updatedAt)) return cloud
+  return local
+}
+
+export function restoreSavedReviews(cloud: LearningState, local: LearningState): LearningState {
+  const review = mergeLatest(cloud.review, local.review, (entry) => entry.lastReviewedAt ?? '') as LearningState['review']
+  const quickSession = latestQuickSession(cloud.quickSession, local.quickSession)
+  if (quickSession === cloud.quickSession && Object.keys(review).every((id) => review[id] === cloud.review[id])) return cloud
+  return { ...cloud, review, quickSession }
 }
 
 export function mergePendingStudyState(cloud: LearningState, local: LearningState): LearningState {
@@ -52,6 +64,7 @@ export function mergePendingStudyState(cloud: LearningState, local: LearningStat
     review: mergeLatest(cloud.review, local.review, (entry) => entry.lastReviewedAt ?? '') as LearningState['review'],
     lessonImportance: mergeLatest(cloud.lessonImportance ?? {}, local.lessonImportance ?? {}, (entry) => entry.updatedAt),
     lessonSessions: mergeLatest(cloud.lessonSessions ?? {}, local.lessonSessions ?? {}, (entry) => entry.updatedAt),
+    quickSession: latestQuickSession(cloud.quickSession, local.quickSession),
     studyMistakes: mergeLatest(cloud.studyMistakes ?? {}, local.studyMistakes ?? {}, (entry) => entry.updatedAt),
     approachSize: (cloud.approachSize?.updatedAt ?? '') > (local.approachSize?.updatedAt ?? '')
       ? cloud.approachSize : local.approachSize ?? cloud.approachSize,

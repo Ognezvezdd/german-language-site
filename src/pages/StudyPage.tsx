@@ -3,7 +3,8 @@ import { CheckCircle2, Layers3, RotateCcw, Speaker, Sparkles } from 'lucide-reac
 import type { LearningStore } from '../hooks/useLearningStore'
 import type { DailyStudyMode, HomeStudyMode, LearningState, LessonSet, LessonStudyScope, StudyEntry, Word } from '../types'
 import { isDue, reviewCard, reviewLessonCard } from '../lib/sm2'
-import { dailyStudyIds, lessonIdByWord, lessonSessionKey, lessonWordImportance, orderLessons, orderLessonWords, pendingStudyMistakes, recordLessonResult, recordMistake, shortApproachSize, updateStudyMistakes } from '../lib/study'
+import { dailyStudyIds, lessonIdByWord, lessonSessionKey, lessonWordImportance, orderLessons, orderLessonWords, pendingStudyMistakes, quickStudyPlan, recordLessonResult, recordMistake, shortApproachSize, todayQueue, updateStudyMistakes } from '../lib/study'
+import { localDateKey } from '../lib/storage'
 import { Badge, Button, Card, Chip, EmptyState, PageHeader, Progress } from '../components/ui'
 
 type Mode = HomeStudyMode | 'due' | 'new' | 'hard' | 'lesson'
@@ -45,15 +46,29 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
   const sessionKey = lessonSet ? lessonSessionKey(lessonSet.id, lessonScope) : undefined
   const [mode, setMode] = useState<Mode>(initialMode)
   const [approachSize, setApproachSize] = useState(() => shortApproachSize(state))
-  const [deck, setDeck] = useState<StudyEntry[]>(() => makeDeck(initialMode, words, state, lessonSet, lessonScope))
   const savedSession = sessionKey ? state.lessonSessions?.[sessionKey] : undefined
   const savedAnswered = savedSession?.remaining.length ? savedSession.answered : 0
-  const [answeredBefore, setAnsweredBefore] = useState(savedAnswered)
+  const [approach, setApproach] = useState(() => startApproach(initialMode))
+  const { deck, answeredBefore } = approach
   const [index, setIndex] = useState(0)
   const [revealed, setRevealed] = useState(false)
   const [misses, setMisses] = useState(0)
   const [mistakes, setMistakes] = useState<StudyEntry[]>([])
   const [mistakePass, setMistakePass] = useState<{ deck: StudyEntry[]; index: number } | null>(null)
+
+  function startApproach(next: Mode) {
+    const now = Date.now()
+    const day = localDateKey(new Date(now))
+    if (next === 'quick') {
+      const { ids, answered } = quickStudyPlan(todayQueue(words, state, now).ids, state, day)
+      return { deck: ids.map(entryFor), answeredBefore: answered, day }
+    }
+    return {
+      deck: makeDeck(next, words, state, lessonSet, lessonScope),
+      answeredBefore: next === 'lesson' ? savedAnswered : 0,
+      day,
+    }
+  }
 
   function chooseMode(next: Mode) {
     if (next === 'lesson' && !lessonSet) {
@@ -66,8 +81,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
     }
     setMode(next)
     setApproachSize(shortApproachSize(state))
-    setDeck(makeDeck(next, words, state, lessonSet, lessonScope))
-    setAnsweredBefore(next === 'lesson' ? savedAnswered : 0)
+    setApproach(startApproach(next))
     setIndex(0)
     setRevealed(false)
     setMisses(0)
@@ -83,8 +97,9 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
   const lessonMode = mode === 'lesson'
   const daily = isDailyMode(mode)
   const reviewingMistakes = mode === 'mistakes' || Boolean(mistakePass)
-  const displayIndex = mistakePass?.index ?? index
-  const displayTotal = mistakePass?.deck.length ?? (lessonMode ? Math.min(approachSize, deck.length) : deck.length)
+  const quickOffset = mode === 'quick' ? answeredBefore : 0
+  const displayIndex = mistakePass?.index ?? quickOffset + index
+  const displayTotal = mistakePass?.deck.length ?? (lessonMode ? Math.min(approachSize, deck.length) : quickOffset + deck.length)
   const progress = displayTotal ? displayIndex / displayTotal * 100 : 0
   const reverse = currentEntry?.direction === 'ru-de'
   const sourceSet = state.lessonSets.find((set) => set.id === lessonByWord.get(current?.id ?? ''))
@@ -122,7 +137,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
     const repeat = lessonMode && finalRound && quality < 3 && !currentEntry.retry
     const nextDeck: StudyEntry[] = repeat ? [...deck, { ...currentEntry, retry: true }] : deck
     const remaining = nextDeck.slice(index + 1)
-    if (repeat) setDeck(nextDeck)
+    if (repeat) setApproach((previous) => ({ ...previous, deck: nextDeck }))
     setState((previous) => {
       const previousReview = previous.review[current.id]
       const review = lessonMode ? reviewLessonCard(previousReview, quality, finalRound) : reviewCard(previousReview, quality)
@@ -143,6 +158,13 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
         review: { ...previous.review, [current.id]: review },
         studyMistakes: updateStudyMistakes(previous, currentEntry, quality, updatedAt),
         lessonSessions,
+        quickSession: mode === 'quick' ? {
+          day: approach.day,
+          size: approachSize,
+          remaining,
+          answered: answeredBefore + index + 1,
+          updatedAt,
+        } : previous.quickSession,
         lessonSets: setId ? previous.lessonSets.map((set) => {
           if (set.id !== setId) return set
           const result = recordLessonResult(set, current.id, quality, !lessonMode || finalRound)
@@ -205,7 +227,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
           ? `Ответы сохранены. В наборе осталось карточек: ${deck.length - index}.`
           : lessonMode
           ? `Пройдено карточек: ${answeredBefore + deck.length}. Сложных слов в наборе: ${lessonSet?.difficultWordIds.length ?? 0}.`
-          : `Ответы сохранены: ${index} из ${deck.length}.`}
+          : `Ответы сохранены: ${quickOffset + index} из ${quickOffset + deck.length}.`}
       </p>
       {mode !== 'mistakes' && misses > 0 && mistakes.length === 0 && <p className="mt-2 text-sm text-muted">Все ошибки этого подхода разобраны.</p>}
       <div className="mt-7 flex flex-col flex-wrap justify-center gap-2 sm:flex-row">

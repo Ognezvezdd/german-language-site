@@ -2,7 +2,7 @@ import { ArrowRight, BookOpenText, Brain, CalendarCheck2, Flame, GraduationCap, 
 import type { LearningStore } from '../hooks/useLearningStore'
 import type { HomeStudyMode, PageId } from '../types'
 import { calculateStreak } from '../lib/storage'
-import { cardCountLabel, pendingStudyMistakes, reviewedTodayCount, shortApproachSize, todayQueue, todayStudyLimit } from '../lib/study'
+import { cardCountLabel, pendingStudyMistakes, quickStudyPlan, reviewedTodayCount, shortApproachSize, todayQueue, todayStudyLimit } from '../lib/study'
 import { grammarTopics, readingTexts } from '../data/content'
 import { Badge, Button, Card, PageHeader, Progress } from '../components/ui'
 import { ApproachLength } from '../components/ApproachLength'
@@ -17,7 +17,8 @@ export function HomePage({ store, navigate, startToday }: { store: LearningStore
   const shortSize = shortApproachSize(state)
   const mistakeCount = pendingStudyMistakes(state, words).length
   const mistakeBatch = Math.min(mistakeCount, shortSize)
-  const dueCount = queue.ids.filter((id) => state.review[id]).length
+  const quickPlan = quickStudyPlan(queue.ids, state)
+  const dueCount = queue.reviewIds.length
   const learned = Object.values(state.review).filter((item) => item.repetitions > 0).length
   const hard = Object.values(state.review).filter((item) => item.hard).length
   const streak = calculateStreak(state.activeDays)
@@ -44,7 +45,9 @@ export function HomePage({ store, navigate, startToday }: { store: LearningStore
             </div>
             <div className="mt-6"><ApproachLength value={shortSize} onChange={store.setApproachSize} disabled={store.restoring} /></div>
             <div className="mt-3 flex flex-wrap items-center gap-3">
-              <Button onClick={() => startToday('quick')} disabled={store.restoring || !approachSize}>{cardCountLabel(queue.ids.length ? Math.min(shortSize, queue.ids.length) : shortSize)}</Button>
+              <Button onClick={() => startToday('quick')} disabled={store.restoring || !quickPlan.ids.length}>
+                {quickPlan.answered > 0 ? `Продолжить · ${cardCountLabel(quickPlan.ids.length)}` : cardCountLabel(quickPlan.ids.length || shortSize)}
+              </Button>
               <Button variant="secondary" onClick={() => startToday()} disabled={store.restoring || !approachSize} title={`Карточек в подходе: ${approachSize}`}>Обычный подход</Button>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-3">

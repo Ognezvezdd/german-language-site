@@ -4,7 +4,7 @@ import type { ApproachSize, LearningState, LessonImportance, Word } from '../typ
 import { baseWords } from '../data/words.generated'
 import { appwriteConfigured, getCurrentUser, loadCloudState, loadSharedWords, publishSharedWords, saveCloudState } from '../lib/appwrite'
 import { emptyState, loadAccountCache, loadLocalState, localDateKey, saveAccountCache, saveLocalState } from '../lib/storage'
-import { mergePendingStudyState } from '../lib/mergeStudyState'
+import { mergePendingStudyState, restoreSavedReviews } from '../lib/mergeStudyState'
 import { shortApproachSize } from '../lib/study'
 
 export function useLearningStore() {
@@ -58,8 +58,10 @@ export function useLearningStore() {
       cloudVersion.current = cloud?.lastSyncedAt
       if (cloud) {
         lastSynced.current = cloud
-        if (cache?.userId === nextUser.$id && cache.pending) {
-          setState((local) => mergePendingStudyState(cloud, { ...local, lastSyncedAt: cache.cloudVersion }))
+        if (cache?.userId === nextUser.$id) {
+          setState((local) => cache.pending
+            ? mergePendingStudyState(cloud, { ...local, lastSyncedAt: cache.cloudVersion })
+            : restoreSavedReviews(cloud, local))
         } else {
           setState(cloud)
         }
@@ -143,7 +145,7 @@ export function useLearningStore() {
     return saveQueue.current
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!user || restoring || !cloudReady || lastSynced.current === state) return
     void enqueueSave(user.$id, state)
   }, [state, user, restoring, cloudReady, enqueueSave])
@@ -156,6 +158,13 @@ export function useLearningStore() {
     }
     await enqueueSave(user.$id, state)
   }, [state, user, restoring, cloudReady, enqueueSave, refreshUser])
+
+  useEffect(() => {
+    if (!user || cloudStatus !== 'error') return
+    const retry = () => { void syncNow() }
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [user, cloudStatus, syncNow])
 
   const publishWords = useCallback(async (nextWords: Word[]) => {
     if (!user || !nextWords.length) return 0
