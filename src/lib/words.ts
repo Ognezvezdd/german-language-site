@@ -1,4 +1,4 @@
-import type { Level, Word } from '../types'
+import type { LessonImportance, Level, Word } from '../types'
 
 type WordOptions = {
   category?: string
@@ -64,4 +64,25 @@ export function parseWordImport(text: string, options: WordOptions = {}) {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
   const words = lines.map((line) => createCustomWord(line.split('|'), options)).filter((word): word is Word => Boolean(word))
   return { words, skipped: lines.length - words.length, total: lines.length }
+}
+
+export function parseLessonWordImport(text: string, options: WordOptions) {
+  const entries: { word: Word; importance: LessonImportance }[] = []
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    if (!line.trim()) continue
+    const fields = line.split('|')
+    const importance = fields[6]?.trim()
+    if (importance !== '1' && importance !== '2' && importance !== '3') {
+      return { error: `Строка ${index + 1}. Укажите важность 1, 2 или 3 в седьмом поле, после перевода примера.` }
+    }
+    if (fields.length > 8) {
+      return { error: `Строка ${index + 1}. После важности допускается только одно поле с формами слова.` }
+    }
+    const word = createCustomWord([...fields.slice(0, 6), fields[7] ?? ''], options)
+    if (!word) {
+      return { error: `Строка ${index + 1}. Заполните слово, перевод, пример и перевод примера.` }
+    }
+    entries.push({ word, importance: Number(importance) as LessonImportance })
+  }
+  return entries.length ? { entries } : { error: 'Добавьте хотя бы одно слово с важностью.' }
 }

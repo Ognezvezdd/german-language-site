@@ -16,10 +16,10 @@ for (const name of ['storage', 'study', 'mergeStudyState', 'review', 'words']) {
 }
 
 const { emptyState, localDateKey, normalizeLearningState } = modules['./storage']
-const { dailyStudyIds, pendingStudyMistakes, quickStudyPlan, shortApproachSize, todayQueue, updateStudyMistakes } = modules['./study']
+const { dailyStudyIds, orderLessonWords, pendingStudyMistakes, quickStudyPlan, shortApproachSize, todayQueue, updateStudyMistakes } = modules['./study']
 const { mergePendingStudyState, restoreSavedReviews } = modules['./mergeStudyState']
 const { newReviewProgress, reviewCard, reviewTimingLabel } = modules['./review']
-const { matchesLessonWord } = modules['./words']
+const { matchesLessonWord, parseLessonWordImport, parseWordImport } = modules['./words']
 
 const first = '2020-12-07T08:00:00.000Z'
 const second = '2020-12-07T09:00:00.000Z'
@@ -78,6 +78,39 @@ test('lesson search supports Russian translations and German keyboard variants',
     assert(matchesLessonWord(word, query), query)
   }
   for (const query of ['большои', 'билет', 'ankommen']) assert(!matchesLessonWord(word, query), query)
+})
+
+test('lesson import parses explicit importance and optional forms for every word', () => {
+  const options = { category: 'Занятие: Тренировка', lessonSetId: 'lesson' }
+  const plainWord = 'bezahlen | оплачивать | глаг. | A1 | Kann ich mit Karte bezahlen? | Можно оплатить картой?'
+  const { entries } = parseLessonWordImport([
+    `${plainWord} | 1 | bezahlen · bezahlte · hat bezahlt`,
+    'der Termin, -e | встреча | сущ. | A2 | Ich habe morgen einen Termin. | Завтра у меня встреча. | 3',
+    `${plainWord} | 2`,
+  ].join('\r\n'), options)
+  assert.deepEqual(entries.map(({ importance }) => importance), [1, 3, 2])
+  assert.equal(entries[0].word.forms, 'bezahlen · bezahlte · hat bezahlt')
+  assert.equal(entries[1].word.article, 'der')
+  assert.equal(entries[1].word.plural, '-e')
+  assert.equal(entries[1].word.forms, undefined)
+  assert(entries.every(({ word }) => word.lessonSetId === 'lesson' && word.category === options.category))
+
+  const ids = entries.map(({ word }) => word.id)
+  const lessonImportance = Object.fromEntries(entries.map(({ word, importance }) =>
+    [word.id, { value: importance, updatedAt: first }]))
+  const state = mergePendingStudyState(emptyState(), { ...emptyState(), lessonImportance })
+  assert.deepEqual(orderLessonWords(ids, state), [ids[1], ids[2], ids[0]])
+})
+
+test('invalid lesson importance rejects the whole batch and reports the source line', () => {
+  const line = 'bezahlen | оплачивать | глаг. | A1 | Kann ich mit Karte bezahlen? | Можно оплатить картой?'
+  for (const suffix of ['', ' | ', ' | 0', ' | 4', ' | 2.0', ' | высокая', ' | bezahlen · bezahlte · hat bezahlt']) {
+    const result = parseLessonWordImport(`${line} | 3\n\n${line}${suffix}`, { lessonSetId: 'lesson' })
+    assert.equal(result.entries, undefined)
+    assert.match(result.error, /Строка 3.*важность 1, 2 или 3/)
+  }
+  assert.equal(parseWordImport(line).words.length, 1)
+  assert.equal(parseWordImport(`${line} | bezahlen · bezahlte · hat bezahlt`).words[0].forms, 'bezahlen · bezahlte · hat bezahlt')
 })
 
 test('a same-day retry stays out of the daily plan and is available for targeted review', () => {

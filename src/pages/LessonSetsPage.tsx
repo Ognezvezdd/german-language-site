@@ -4,10 +4,15 @@ import type { LearningStore } from '../hooks/useLearningStore'
 import type { LessonSet, LessonStudyScope } from '../types'
 import { localDateKey } from '../lib/storage'
 import { lessonSessionKey, lessonWordImportance, orderLessonWords, shortApproachSize } from '../lib/study'
-import { matchesLessonWord, parseWordImport } from '../lib/words'
+import { matchesLessonWord, parseLessonWordImport } from '../lib/words'
 import { Badge, Button, Card, Chip, EmptyState, Field, Modal, PageHeader, Progress, inputClass, textareaClass } from '../components/ui'
 import { WordImportance } from '../components/WordImportance'
 import { ApproachLength } from '../components/ApproachLength'
+
+const lessonImportExamples = [
+  'der Termin, -e | встреча | сущ. | A2 | Ich habe morgen einen Termin. | Завтра у меня встреча. | 3',
+  'sich verabreden | договариваться о встрече | глаг. | A2 | Wir verabreden uns für Samstag. | Мы договариваемся встретиться в субботу. | 2',
+]
 
 function newId() {
   return `lesson-${typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`}`
@@ -34,6 +39,7 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
   const [lessonDate, setLessonDate] = useState(localDateKey())
   const [importText, setImportText] = useState('')
   const [error, setError] = useState('')
+  const [importError, setImportError] = useState('')
 
   const wordById = useMemo(() => new Map(words.map((word) => [word.id, word])), [words])
   const editSet = state.lessonSets.find((set) => set.id === editSetId)
@@ -61,33 +67,39 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
       return
     }
     const setId = newId()
-    const parsed = parseWordImport(importText, { category: `Занятие: ${cleanTitle}`, lessonSetId: setId })
-    if (!parsed.words.length) {
-      setError('Добавьте хотя бы одно слово с переводом, примером и переводом примера.')
+    const parsed = parseLessonWordImport(importText, { category: `Занятие: ${cleanTitle}`, lessonSetId: setId })
+    if (!parsed.entries) {
+      setImportError(parsed.error)
       return
     }
+    const addedWords = parsed.entries.map(({ word }) => word)
     const now = new Date()
+    const createdAt = now.toISOString()
+    const lessonImportance = Object.fromEntries(parsed.entries.map(({ word, importance }) =>
+      [word.id, { value: importance, updatedAt: createdAt }]))
     const priorityUntil = new Date(now.getTime() + 48 * 3_600_000)
     const lessonSet: LessonSet = {
       id: setId,
       title: cleanTitle,
       lessonDate,
-      createdAt: now.toISOString(),
+      createdAt,
       priorityUntil: priorityUntil.toISOString(),
-      wordIds: parsed.words.map((word) => word.id),
+      wordIds: addedWords.map((word) => word.id),
       practiceCount: 0,
       difficultWordIds: [],
       masteredWordIds: [],
     }
     setState((current) => ({
       ...current,
-      customWords: [...parsed.words, ...current.customWords],
+      customWords: [...addedWords, ...current.customWords],
       lessonSets: [lessonSet, ...current.lessonSets],
+      lessonImportance: { ...current.lessonImportance, ...lessonImportance },
     }))
     markActive()
     setCreateOpen(false)
     setImportText('')
     setError('')
+    setImportError('')
     setTitle('Занятие с репетитором')
     setLessonDate(localDateKey())
     startStudy(setId)
@@ -205,9 +217,23 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
 
     <Modal open={createOpen} title="Новое занятие" onClose={() => setCreateOpen(false)} wide>
       <div className="grid gap-4 sm:grid-cols-2"><Field label="Название"><input className={inputClass} value={title} onChange={(event) => { setTitle(event.target.value); setError('') }} placeholder="Репетитор · Путешествия" /></Field><Field label="Дата"><input type="date" className={inputClass} value={lessonDate} onChange={(event) => setLessonDate(event.target.value)} /></Field></div>
-      <div className="mt-5 rounded-2xl bg-paper p-4 text-xs leading-6 text-muted"><p className="font-semibold text-ink">Формат такой же, как в словаре</p><code className="mt-2 block overflow-x-auto whitespace-nowrap text-[11px]">der Termin, -e | встреча | сущ. | A2 | Ich habe morgen einen Termin. | Завтра у меня встреча.</code><p className="mt-2">Каждая строка должна содержать слово, перевод, пример и перевод примера.</p></div>
-      <div className="mt-5"><Field label="Слова занятия"><textarea className={`${textareaClass} min-h-64 font-mono text-xs`} value={importText} onChange={(event) => { setImportText(event.target.value); setError('') }} placeholder={'der Termin, -e | встреча | сущ. | A2 | Ich habe morgen einen Termin. | Завтра у меня встреча.\nsich verabreden | договариваться о встрече | глаг. | A2 | Wir verabreden uns für Samstag. | Мы договариваемся встретиться в субботу.'} /></Field></div>
-      {error && <p className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/35 dark:text-red-300">{error}</p>}
+      <div id="lesson-import-format" className="mt-5 rounded-2xl bg-paper p-4 text-xs leading-6 text-muted">
+        <p className="font-semibold text-ink">Одна строка — одно слово</p>
+        <code className="mt-2 block [overflow-wrap:anywhere]">слово | перевод | часть речи | уровень | пример | перевод примера | важность</code>
+        <p className="mt-2">Важность обязательна. <strong>3</strong> — высокая, <strong>2</strong> — обычная, <strong>1</strong> — низкая.</p>
+        <p>Формы слова можно добавить восьмым полем.</p>
+        <code lang="de" className="mt-2 block [overflow-wrap:anywhere]">{lessonImportExamples[0]}</code>
+      </div>
+      <div className="mt-5">
+        <Field label="Слова занятия">
+          <textarea className={`${textareaClass} min-h-64 font-mono text-xs`} value={importText}
+            onChange={(event) => { setImportText(event.target.value); setImportError('') }}
+            aria-invalid={Boolean(importError)} aria-describedby={importError ? 'lesson-import-format lesson-import-error' : 'lesson-import-format'}
+            placeholder={lessonImportExamples.join('\n')} />
+        </Field>
+      </div>
+      {importError && <p id="lesson-import-error" role="alert" className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/35 dark:text-red-300">{importError}</p>}
+      {error && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/35 dark:text-red-300">{error}</p>}
       <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button variant="secondary" onClick={() => setCreateOpen(false)}>Отмена</Button><Button disabled={!title.trim() || !importText.trim()} onClick={createSet}><Sparkles size={17} />Создать и учить</Button></div>
     </Modal>
   </div>
