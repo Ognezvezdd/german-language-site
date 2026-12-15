@@ -6,7 +6,7 @@ export type DailyStudyMode = 'today' | 'quick' | 'review'
 export type HomeStudyMode = DailyStudyMode | 'mistakes'
 export type ApproachSize = 5 | 8 | 12
 
-export type StudyEntry = { id: string; direction: 'de-ru' | 'ru-de'; retry?: boolean; practiceOnly?: boolean }
+export type StudyEntry = { id: string; direction: 'de-ru' | 'ru-de'; block?: number; retry?: boolean; practiceOnly?: boolean }
 
 export type StudyMistake = Pick<StudyEntry, 'id' | 'direction' | 'practiceOnly'> & {
   pending: boolean
@@ -84,6 +84,9 @@ export type LearningState = {
   lessonSets: LessonSet[]
   lessonImportance?: Partial<Record<string, { value: LessonImportance; updatedAt: string }>>
   lessonSessions?: Partial<Record<string, LessonSession>>
+  dayPlan?: DayPlan
+  spokenAt?: Record<string, string>
+  seenAt?: Record<string, string>
   quickSession?: QuickStudySession
   studyMistakes?: Partial<Record<string, StudyMistake>>
   approachSize?: { value: ApproachSize; updatedAt: string }
@@ -133,4 +136,13 @@ export type ReadingText = {
   text: string[]
   glossary: { word: string; translation: string }[]
   questions: { prompt: string; options: string[]; answer: number }[]
+}
+
+export type PlanSize = 5 | 10 | 20
+export type DayPlan = {
+  day: string
+  size: PlanSize
+  entries: StudyEntry[]
+  answered: number
+  updatedAt: string
 }

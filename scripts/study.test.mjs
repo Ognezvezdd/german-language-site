@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 // Load the browser-independent study modules on the same Node versions as the app.
 const modules = {}
-for (const name of ['storage', 'study', 'mergeStudyState', 'review', 'words']) {
+for (const name of ['storage', 'study', 'plan', 'mergeStudyState', 'review', 'words']) {
   const source = await readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -225,4 +225,61 @@ test('old lesson warmups and one-day schedules enter the new intervals without r
   assert.equal(reviewCard({ ...legacy, interval: 0 }, 5, now).interval, 7)
   const practice = { ...german, practiceOnly: true }
   assert.deepEqual(pendingStudyMistakes(answer(emptyState(), practice, 0, first), words), [practice])
+})
+
+const { buildPlan, currentPlan, defaultSize, recordPractice, stages } = modules['./plan']
+const date = new Date('2026-12-15T12:00:00')
+function planFixture() {
+  const state = emptyState()
+  const items = words.map(w => ({ ...w, lemma: w.id, translation: w.id }))
+  state.lessonSets = [15, 13, 6, 2].map((n, i) => ({
+    id: String(n), lessonDate: '2026-12-' + String(n).padStart(2, '0'), createdAt: first, priorityUntil: first,
+    wordIds: items.slice(i * 5, i * 5 + 5).map(w => w.id), difficultWordIds: [], masteredWordIds: [],
+  }))
+  state.lessonImportance = { w0: { value: 1 }, w1: { value: 3 } }
+  state.review.w6 = reviewCard(undefined, 0, new Date(first))
+  state.review.w7 = reviewCard(undefined, 4, new Date(first))
+  state.review.w2 = reviewCard(undefined, 5, date)
+  return { state, items }
+}
+
+test('light days, quotas, spaced reviews and two directions', () => {
+  const { state, items } = planFixture()
+  const before = JSON.stringify(state)
+  assert.equal(defaultSize(date), 5)
+  assert.equal(defaultSize(new Date(2026,11,16)), 10)
+  assert.equal(defaultSize(new Date(2026,11,17)), 5)
+  const { entries } = currentPlan(items,state,date)
+  const ids = entries.slice(0,5).map(e => e.id)
+  assert.equal(ids[0], 'w1')
+  assert.ok(ids.includes('w6') && ids.includes('w7') && ids.some(id => Number(id.slice(1)) >= 10))
+  assert.ok(!ids.includes('w0') && !ids.includes('w2'))
+  assert.ok(entries[0].practiceOnly)
+  assert.deepEqual(entries.slice(5).map(e => e.id), ['w1', 'w6', 'w7'])
+  assert.equal(JSON.stringify(state), before)
+})
+
+test('no duplicate prompts, one scheduling answer per word, even for large plans', () => {
+  const { state, items } = planFixture()
+  items[4] = { ...items[3], id: 'w4' }
+  const { entries } = buildPlan(items,state,20,date)
+  assert.equal(entries.filter(e => !e.practiceOnly).length,18)
+  assert.equal(entries.filter(e => e.id === 'w0').length,1)
+  assert.equal(entries.filter(e => e.block === 0 && e.direction === 'de-ru').length,5)
+  assert.equal(entries.filter(e => e.id === 'w3' || e.id === 'w4').length,1)
+})
+
+test('resume after recognition, after sync and on a new day', () => {
+  const { state, items } = planFixture()
+  const plan = buildPlan(items,state,10,date)
+  const local = { ...state, dayPlan: { ...plan, answered: 1 }, ...recordPractice(state,plan.entries[0],4,second) }
+  for (const merge of [restoreSavedReviews, mergePendingStudyState]) {
+    const saved = merge(state,local)
+    assert.equal(stages(state.lessonSets[0],saved).familiar,2)
+    assert.deepEqual(currentPlan(items,saved,date),local.dayPlan)
+    assert.equal(currentPlan(items,saved,new Date(2026,11,17)).answered,0)
+    const reverse = plan.entries.find(e => e.direction === 'ru-de')
+    assert.equal(recordPractice(saved,reverse,4,third).spokenAt[reverse.id],third)
+    assert.equal(recordPractice(saved,reverse,0,third).spokenAt,undefined)
+  }
 })

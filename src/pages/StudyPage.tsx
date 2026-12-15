@@ -4,6 +4,7 @@ import type { LearningStore } from '../hooks/useLearningStore'
 import type { DailyStudyMode, HomeStudyMode, LearningState, LessonSet, LessonStudyScope, StudyEntry, Word } from '../types'
 import { isDue, reviewCard, reviewTimingLabel, type ReviewRating } from '../lib/review'
 import { dailyStudyIds, lessonIdByWord, lessonSessionKey, lessonWordImportance, orderLessons, orderLessonWords, pendingStudyMistakes, quickStudyPlan, recordLessonResult, recordMistake, shortApproachSize, todayQueue, updateStudyMistakes } from '../lib/study'
+import { blocks, currentPlan, recordPractice } from '../lib/plan'
 import { localDateKey } from '../lib/storage'
 import { Badge, Button, Card, Chip, EmptyState, PageHeader, Progress } from '../components/ui'
 
@@ -65,6 +66,10 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
   function startApproach(next: Mode) {
     const now = Date.now()
     const day = localDateKey(new Date(now))
+    if (next === 'today') {
+      const plan = currentPlan(words, state, new Date(now))
+      return { plan, deck: plan.entries.slice(plan.answered), answeredBefore: plan.answered, day }
+    }
     if (next === 'quick') {
       const { ids, answered } = quickStudyPlan(todayQueue(words, state, now).ids, state, day)
       return { deck: ids.map(entryFor), answeredBefore: answered, day }
@@ -99,11 +104,14 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
   const currentEntry = mistakePass ? mistakePass.deck[mistakePass.index] : deck[index]
   const current = words.find((word) => word.id === currentEntry?.id)
   const complete = deck.length > 0 && index >= deck.length
-  const paused = mode === 'lesson' && index >= approachSize && !complete
+  const planned = mode === 'today'
+  const firstBlock = deck[0]?.block
+  const boundary = firstBlock === undefined ? approachSize : deck.filter(entry => entry.block === firstBlock).length
+  const paused = !complete && (planned && index >= boundary || mode === 'lesson' && index >= approachSize)
   const lessonMode = mode === 'lesson'
   const daily = isDailyMode(mode)
   const reviewingMistakes = mode === 'mistakes' || Boolean(mistakePass)
-  const quickOffset = mode === 'quick' ? answeredBefore : 0
+  const quickOffset = planned || mode === 'quick' ? answeredBefore : 0
   const displayIndex = mistakePass?.index ?? quickOffset + index
   const displayTotal = mistakePass?.deck.length ?? (lessonMode ? Math.min(approachSize, deck.length) : quickOffset + deck.length)
   const progress = displayTotal ? displayIndex / displayTotal * 100 : 0
@@ -113,7 +121,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
   const scheduledReview = daily && Boolean(current && state.review[current.id]?.lastReviewedAt)
   const sourceSet = state.lessonSets.find((set) => set.id === lessonByWord.get(current?.id ?? ''))
   const pendingCount = mode === 'mistakes' ? pendingStudyMistakes(state, words).length : 0
-  const canContinue = mode === 'mistakes' ? pendingCount > 0 : !daily || (complete && dailyStudyIds(mode, words, state).length > 0)
+  const canContinue = planned ? paused : mode === 'mistakes' ? pendingCount > 0 : !daily || (complete && dailyStudyIds(mode, words, state).length > 0)
 
   function startMistakePass() {
     setMistakePass({ deck: mistakes, index: 0 })
@@ -131,9 +139,10 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       setState((previous) => {
         const studyMistakes = updateStudyMistakes(previous, mistakeEntry, quality, updatedAt)
         const review = updatesSchedule ? reviewCard(previous.review[current.id], quality, now) : undefined
-        if (!review) return studyMistakes === previous.studyMistakes ? previous : { ...previous, studyMistakes }
+        if (!review) return { ...previous, ...recordPractice(previous, currentEntry, quality, updatedAt), studyMistakes }
         return {
           ...previous,
+          ...recordPractice(previous, currentEntry, quality, updatedAt),
           studyMistakes,
           review: { ...previous.review, [current.id]: review },
           lessonSets: sourceSet ? previous.lessonSets.map((set) => set.id === sourceSet.id
@@ -154,7 +163,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       return
     }
     const repeat = lessonMode && reverse && quality < 3 && !currentEntry.retry
-    const nextDeck: StudyEntry[] = repeat ? [...deck, { ...currentEntry, retry: true }] : deck
+    const nextDeck: StudyEntry[] = repeat ? [...deck, { ...currentEntry, block: undefined, retry: true }] : deck
     const remaining = nextDeck.slice(index + 1)
     if (repeat) setApproach((previous) => ({ ...previous, deck: nextDeck }))
     setState((previous) => {
@@ -173,6 +182,10 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       const setId = lessonMode ? lessonSetId : sourceSet?.id
       return {
         ...previous,
+        ...recordPractice(previous, currentEntry, quality, updatedAt),
+        dayPlan: planned && approach.plan ? {
+          ...approach.plan, answered: answeredBefore + index + 1, updatedAt,
+        } : previous.dayPlan,
         review: review ? { ...previous.review, [current.id]: review } : previous.review,
         studyMistakes: updateStudyMistakes(previous, mistakeEntry, quality, updatedAt),
         lessonSessions,
@@ -207,7 +220,8 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
     : mode === 'today' ? 'Карточки на сегодня'
     : lessonMode && lessonSet ? lessonSet.title : 'Карточки'
   const pageDescription = reviewingMistakes ? 'Сложные ответы останутся в списке. Срок следующего повтора указан на кнопке.'
-    : lessonMode ? `Карточек за подход: ${approachSize}. Первый круг — тренировка, во втором ответ назначает повтор.`
+    : planned ? 'Сначала пойми пример. На обратной карточке скажи фразу по-немецки вслух.'
+    : lessonMode ? 'Сначала пойми слова, затем вспомни их по-немецки. Повтор назначается во втором круге.'
     : mode === 'review' ? 'Слова, которые уже пора повторить. Сначала идут слова из занятий.'
     : 'Открой ответ и оцени, насколько легко вспомнилось слово.'
 
@@ -218,18 +232,22 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       description={pageDescription}
       action={mistakePass
         ? <Button variant="secondary" onClick={() => { setMistakePass(null); setRevealed(false); window.scrollTo(0, 0) }}>К итогу</Button>
+        : planned && !complete && !paused ? <Button variant="ghost" onClick={openHome}>Продолжить позже</Button>
         : mode === 'mistakes' ? <Button variant="secondary" onClick={openHome}>На главную</Button>
         : lessonMode ? <Button variant="secondary" onClick={openLessonSets} aria-label="Все наборы"><Layers3 size={17} /><span className="hidden sm:inline">Все наборы</span></Button> : undefined}
     />
-    {!reviewingMistakes && <div className="scrollbar-none -mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
-      <Chip active={mode === 'today'} onClick={() => chooseMode('today')}>Сегодня</Chip>
+    {!reviewingMistakes && !planned && <div className="scrollbar-none -mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+      <Chip active={false} onClick={() => chooseMode('today')}>Сегодня</Chip>
       <Chip active={mode === 'due'} onClick={() => chooseMode('due')}>К повторению · {dueCount}</Chip>
       <Chip active={mode === 'new'} onClick={() => chooseMode('new')}>Новые · {newCount}</Chip>
       <Chip active={mode === 'hard'} onClick={() => chooseMode('hard')}>Сложные · {hardCount}</Chip>
       <Chip active={mode === 'lesson'} onClick={() => chooseMode('lesson')}>После занятия</Chip>
     </div>}
 
-    {!deck.length ? <EmptyState
+    {planned && !deck.length && answeredBefore > 0 ? <Card className="p-6 text-center">
+      <h2 className="mb-4 font-display text-2xl">План на сегодня выполнен</h2>
+      <Button onClick={openHome}>На главную</Button>
+    </Card> : !deck.length ? <EmptyState
       icon={mode === 'lesson' ? <Layers3 size={22} /> : <CheckCircle2 size={22} />}
       title={mode === 'mistakes' ? 'Ошибок для разбора нет' : mode === 'review' ? 'Все знакомые слова повторены' : mode === 'hard' ? 'Сложных слов пока нет' : mode === 'lesson' ? 'Нет карточек для тренировки' : mode === 'new' ? 'Новые слова закончились' : 'Готовых карточек пока нет'}
       text={mode === 'mistakes' ? 'Здесь появятся карточки с ответами «Забыл» и «С трудом».'
@@ -237,10 +255,11 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       action={mode === 'lesson' ? <Button onClick={openLessonSets}>К наборам</Button> : <Button onClick={openHome}>На главную</Button>}
     /> : !mistakePass && (complete || paused) ? <Card className="mx-auto max-w-2xl p-7 text-center sm:p-10">
       <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-sage/40"><Sparkles size={28} /></div>
-      <h2 className="mt-5 font-display text-3xl font-semibold">Подход завершён</h2>
+      <h2 className="mt-5 font-display text-3xl font-semibold">{planned && complete ? 'План на сегодня выполнен' : 'Подход завершён'}</h2>
       <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
         {mode === 'mistakes'
           ? `Разобрано: ${index - misses} из ${index}. ${pendingCount ? `Ошибок в списке: ${pendingCount}.` : 'Все ошибки разобраны.'}`
+          : planned ? paused ? `Сохранено ответов: ${displayIndex} из ${displayTotal}. Можно продолжить позже.` : 'На сегодня достаточно. Завтра будет новый короткий план.'
           : paused
           ? `Ответы сохранены. В наборе осталось карточек: ${deck.length - index}.`
           : lessonMode
@@ -254,11 +273,12 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       {mode !== 'mistakes' && misses > 0 && mistakes.length === 0 && <p className="mt-2 text-sm text-muted">Все ошибки этого подхода разобраны.</p>}
       <div className="mt-7 flex flex-col flex-wrap justify-center gap-2 sm:flex-row">
         {mistakes.length > 0 && <Button onClick={startMistakePass}>Повторить ошибки · {mistakes.length}</Button>}
-        {canContinue && <Button variant="secondary" onClick={() => chooseMode(mode)}><RotateCcw size={17} />Ещё один подход</Button>}
+        {canContinue && <Button variant="secondary" onClick={() => chooseMode(mode)}><RotateCcw size={17} />{paused ? 'Следующая порция' : 'Ещё один подход'}</Button>}
+
         {mode === 'lesson' && <Button onClick={openLessonSets}>К наборам</Button>}
-        {daily && <Button variant="ghost" onClick={openHome}>На главную</Button>}
+        {daily && <Button variant={planned && complete ? 'primary' : 'ghost'} onClick={openHome}>На главную</Button>}
       </div>
-    </Card> : current && <div className="mx-auto max-w-3xl">
+    </Card> : !current ? <EmptyState icon={<Layers3 />} title="Карточка недоступна" text="Проверь синхронизацию в аккаунте. Ответы сохранены." action={<Button onClick={openHome}>На главную</Button>} /> : <div className="mx-auto max-w-3xl">
       <div className="mb-3 flex items-center justify-between gap-2 px-1 text-xs font-semibold text-muted">
         <span className="shrink-0">{displayIndex + 1} из {displayTotal}</span>
         <span className="min-w-0 text-right [overflow-wrap:anywhere]">
@@ -272,11 +292,11 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
       <Progress value={progress} className="mb-4" />
       <Card className="min-h-[480px] overflow-hidden p-5 sm:min-h-[520px] sm:p-8">
         <div key={`${current.id}-${currentEntry.direction}-${displayIndex}`} className="flex min-h-[430px] flex-col animate-card-in sm:min-h-[456px]">
-          <div className="flex items-center justify-between gap-3 [overflow-wrap:anywhere]"><div className="flex min-w-0 flex-wrap gap-2"><Badge tone="blue">{current.level}</Badge><Badge>{current.partOfSpeech}</Badge>{(lessonMode || reviewingMistakes) && <Badge tone="yellow">{reverse ? 'RU → DE' : 'DE → RU'}</Badge>}</div>{(!reverse || revealed) && <button onClick={() => speak(current.lemma)} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line text-muted hover:text-ink" aria-label="Озвучить"><Speaker size={19} /></button>}</div>
+          <div className="flex items-center justify-between gap-3 [overflow-wrap:anywhere]"><div className="flex min-w-0 flex-wrap gap-2"><Badge tone="blue">{current.level}</Badge><Badge>{current.partOfSpeech}</Badge>{(lessonMode || planned || reviewingMistakes) && <Badge tone="yellow">{reverse ? 'RU → DE' : 'DE → RU'}</Badge>}</div>{(!reverse || revealed) && <button onClick={() => speak(current.lemma)} className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl border border-line text-muted hover:text-ink" aria-label="Озвучить"><Speaker size={19} /></button>}</div>
           <div className={`flex flex-1 flex-col justify-center ${revealed ? 'py-6' : 'py-10'}`}>
             <h2 lang={reverse ? 'ru' : 'de'} className={`hyphens-auto text-center font-semibold tracking-[-.025em] [overflow-wrap:anywhere] ${reverse ? 'text-3xl sm:text-4xl' : 'font-display text-[clamp(2rem,10vw,3rem)] sm:text-6xl'}`}>{reverse ? current.translation : cardLabel(current)}</h2>
             <div className="mt-7 rounded-2xl bg-paper p-4 sm:p-5"><div className="flex items-start justify-between gap-3"><div className="min-w-0 [overflow-wrap:anywhere]"><p lang={reverse ? 'ru' : 'de'} className={reverse ? 'text-base leading-7 text-muted' : 'font-display text-xl leading-relaxed sm:text-2xl'}>{reverse ? current.exampleTranslation : current.example}</p>{revealed && <p lang={reverse ? 'de' : 'ru'} className="mt-2 animate-slide-up text-sm leading-6 text-muted">{reverse ? current.example : current.exampleTranslation}</p>}</div>{(!reverse || revealed) && <button onClick={() => speak(current.example)} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-line text-muted hover:text-ink" aria-label="Озвучить пример"><Speaker size={17} /></button>}</div></div>
-            {!revealed && <p className="mt-5 text-center text-sm text-muted">{reverse ? 'Вспомни немецкое слово или выражение' : 'Попробуй понять слово по контексту'}</p>}
+            {!revealed && <p className="mt-5 text-center text-sm text-muted">{reverse ? 'Скажи по-немецки вслух' : 'Попробуй понять слово по контексту'}</p>}
             {revealed && <div className="mt-8 animate-slide-up [overflow-wrap:anywhere]"><div className="h-px bg-line" /><div lang={reverse ? 'de' : 'ru'} className="mt-7 hyphens-auto text-center text-2xl font-bold sm:text-3xl">{reverse ? cardLabel(current) : current.translation}</div>{current.forms && <p className="mt-5 text-center text-sm text-muted"><span className="mr-2 font-semibold uppercase tracking-wide">Формы</span>{current.forms}</p>}</div>}
           </div>
           {!revealed ? <Button onClick={() => setRevealed(true)} className="w-full py-3.5">Показать ответ</Button> : <div><p className="mb-2 text-center text-xs font-medium text-muted">Насколько легко вспомнилось?</p><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -297,6 +317,7 @@ export function StudyPage({ store, homeMode, lessonSetId, lessonScope, startToda
 function lessonDeck(set: LessonSet, scope: LessonStudyScope, state: LearningState, available: Set<string>): StudyEntry[] {
   const saved = state.lessonSessions?.[lessonSessionKey(set.id, scope)]
   if (saved?.remaining.length) {
+    if (saved.remaining.some(e => e.block !== undefined)) return saved.remaining.filter(e => available.has(e.id))
     return saved.remaining.filter(({ id }) => available.has(id)).sort((a, b) =>
       Number(Boolean(a.retry)) - Number(Boolean(b.retry))
       || Number(a.direction === 'ru-de') - Number(b.direction === 'ru-de')
@@ -304,7 +325,7 @@ function lessonDeck(set: LessonSet, scope: LessonStudyScope, state: LearningStat
   }
   const ids = scope === 'difficult' ? set.difficultWordIds : set.wordIds
   const ordered = orderLessonWords(ids, state, set.difficultWordIds).filter((id) => available.has(id))
-  return [...ordered.map(entryFor), ...ordered.map((id) => ({ id, direction: 'ru-de' as const }))]
+  return blocks(ordered, () => true, 5)
 }
 
 function makeDeck(mode: Mode, words: Word[], state: LearningState, lessonSet: LessonSet | undefined, scope: LessonStudyScope): StudyEntry[] {
@@ -316,5 +337,5 @@ function makeDeck(mode: Mode, words: Word[], state: LearningState, lessonSet: Le
   const compareLessons = (a: Word, b: Word) => (lessonOrder.get(a.id) ?? Infinity) - (lessonOrder.get(b.id) ?? Infinity)
   if (mode === 'due') return words.filter((word) => review[word.id] && isDue(review[word.id])).sort((a, b) => compareLessons(a, b) || Date.parse(review[a.id].dueAt) - Date.parse(review[b.id].dueAt)).slice(0, 30).map(({ id }) => entryFor(id))
   if (mode === 'hard') return words.filter((word) => review[word.id]?.hard).sort((a, b) => compareLessons(a, b) || review[b.id].lapses - review[a.id].lapses).slice(0, 30).map(({ id }) => entryFor(id))
-  return words.filter((word) => !review[word.id]).sort((a, b) => compareLessons(a, b) || a.rank - b.rank).slice(0, 15).map(({ id }) => entryFor(id))
+  return words.filter((word) => !review[word.id]).sort((a, b) => compareLessons(a, b) || a.rank - b.rank).slice(0, state.dailyGoal).map(({ id }) => entryFor(id))
 }

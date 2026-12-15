@@ -37,7 +37,7 @@ export function useLearningStore() {
   const setWordImportance = useCallback((id: string, value: LessonImportance) => {
     const updatedAt = new Date().toISOString()
     setState((current) => {
-      if ((current.lessonImportance?.[id]?.value ?? 2) === value) return current
+      if (current.lessonImportance?.[id]?.value === value) return current
       return { ...current, lessonImportance: { ...current.lessonImportance, [id]: { value, updatedAt } } }
     })
   }, [])

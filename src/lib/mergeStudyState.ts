@@ -14,11 +14,21 @@ function latestQuickSession(cloud?: QuickStudySession, local?: QuickStudySession
   return local
 }
 
+function mergePractice(cloud: LearningState, local: LearningState) {
+  const dayPlan = (local.dayPlan?.updatedAt ?? '') > (cloud.dayPlan?.updatedAt ?? '') ? local.dayPlan : cloud.dayPlan
+  const latest = (a?: Record<string, string>, b?: Record<string, string>) => {
+    if (!b || Object.keys(b).every(id => (a?.[id] ?? '') >= b[id])) return a
+    return mergeLatest(a ?? {}, b, at => at) as Record<string, string>
+  }
+  return { dayPlan, seenAt: latest(cloud.seenAt, local.seenAt), spokenAt: latest(cloud.spokenAt, local.spokenAt) }
+}
+
 export function restoreSavedReviews(cloud: LearningState, local: LearningState): LearningState {
   const review = mergeLatest(cloud.review, local.review, (entry) => entry.lastReviewedAt ?? '') as LearningState['review']
   const quickSession = latestQuickSession(cloud.quickSession, local.quickSession)
-  if (quickSession === cloud.quickSession && Object.keys(review).every((id) => review[id] === cloud.review[id])) return cloud
-  return { ...cloud, review, quickSession }
+  const practice = mergePractice(cloud, local)
+  if (practice.dayPlan === cloud.dayPlan && practice.seenAt === cloud.seenAt && practice.spokenAt === cloud.spokenAt && quickSession === cloud.quickSession && Object.keys(review).every((id) => review[id] === cloud.review[id])) return cloud
+  return { ...cloud, ...practice, review, quickSession }
 }
 
 export function mergePendingStudyState(cloud: LearningState, local: LearningState): LearningState {
@@ -59,6 +69,7 @@ export function mergePendingStudyState(cloud: LearningState, local: LearningStat
   }
   return {
     ...local,
+    ...mergePractice(cloud, local),
     customWords: [...customWords.values()],
     lessonSets: [...lessonSets.values()],
     review: mergeLatest(cloud.review, local.review, (entry) => entry.lastReviewedAt ?? '') as LearningState['review'],
