@@ -88,8 +88,9 @@ export async function getCurrentUser() {
   if (!appwriteConfigured) return null
   try {
     return await account.get()
-  } catch {
-    return null
+  } catch (error) {
+    if (error instanceof AppwriteException && error.code === 401) return null
+    throw error
   }
 }
 
@@ -135,10 +136,24 @@ export async function logout() {
   await account.deleteSession('current')
 }
 
+// Avoid downloading the entire dictionary on idle tabs.
+export async function cloudVersionMatches(userId: string, version: string) {
+  try {
+    const doc = await databases.getDocument<StateDocument>(databaseId, stateCollectionId, userId, [Query.select(['updatedAt'])])
+    return Date.parse(doc.updatedAt) === Date.parse(version)
+  } catch (error) {
+    if (isMissingDocument(error) || (error instanceof AppwriteException && error.code === 400)) return false
+    throw error
+  }
+}
+
 export async function loadCloudState(userId: string): Promise<LearningState | null> {
   try {
     const doc = await databases.getDocument<StateDocument>(databaseId, stateCollectionId, userId)
-    return normalizeLearningState(JSON.parse(doc.payload) as Partial<LearningState>)
+    if (doc.userId !== userId) throw new Error('Unexpected state owner')
+    const data = JSON.parse(doc.payload)
+    if (!data || data.version !== 1 || !data.review) throw new Error('Invalid cloud state')
+    return normalizeLearningState(data)
   } catch (error) {
     if (isMissingDocument(error)) return null
     throw error

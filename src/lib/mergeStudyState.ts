@@ -23,17 +23,22 @@ function mergePractice(cloud: LearningState, local: LearningState) {
   return { dayPlan, seenAt: latest(cloud.seenAt, local.seenAt), spokenAt: latest(cloud.spokenAt, local.spokenAt) }
 }
 
-export function restoreSavedReviews(cloud: LearningState, local: LearningState): LearningState {
-  const review = mergeLatest(cloud.review, local.review, (entry) => entry.lastReviewedAt ?? '') as LearningState['review']
-  const quickSession = latestQuickSession(cloud.quickSession, local.quickSession)
-  const practice = mergePractice(cloud, local)
-  if (practice.dayPlan === cloud.dayPlan && practice.seenAt === cloud.seenAt && practice.spokenAt === cloud.spokenAt && quickSession === cloud.quickSession && Object.keys(review).every((id) => review[id] === cloud.review[id])) return cloud
-  return { ...cloud, ...practice, review, quickSession }
+// The owner is checked by the caller. Even a "clean" cache can contain
+// lessons missing from a snapshot subsequently written by another device.
+export function restoreSavedReviews(cloud: LearningState, local: LearningState) {
+  return mergePendingStudyState(cloud, local, false)
 }
 
-export function mergePendingStudyState(cloud: LearningState, local: LearningState): LearningState {
-  if (cloud.lastSyncedAt && cloud.lastSyncedAt === local.lastSyncedAt) return local
+const union = (a: string[], b: string[]) => [...new Set([...a, ...b])]
 
+export function mergePendingStudyState(cloud: LearningState, local: LearningState, pending = true): LearningState {
+  const sameBase = pending && Boolean(cloud.lastSyncedAt && cloud.lastSyncedAt === local.lastSyncedAt)
+  const preferred = pending ? local : cloud
+  const lessonWords = new Set([...local.lessonSets, ...cloud.lessonSets].flatMap(set => set.wordIds))
+  // Bookmarks can be removed. Only use the current version for those on
+  // a clean pull or a direct edit. Lesson vocabulary is always additive.
+  const bookmarks = sameBase ? local : pending ? null : cloud
+  const savedIds = new Set(bookmarks?.customWords.map(w => w.id))
   const customWords = new Map(cloud.customWords.map((word) => [word.id, word]))
   for (const word of local.customWords) if (!customWords.has(word.id)) customWords.set(word.id, word)
 
@@ -57,8 +62,11 @@ export function mergePendingStudyState(cloud: LearningState, local: LearningStat
       if (localMastered.has(id)) mastered.add(id)
       else mastered.delete(id)
     }
+    const archive = (set.archiveUpdatedAt ?? '') > (remote.archiveUpdatedAt ?? '') ? set : remote
     lessonSets.set(set.id, {
       ...remote,
+      archived: archive.archived,
+      archiveUpdatedAt: archive.archiveUpdatedAt,
       wordIds: [...new Set([...remote.wordIds, ...set.wordIds])],
       priorityUntil: remote.priorityUntil > set.priorityUntil ? remote.priorityUntil : set.priorityUntil,
       practiceCount: Math.max(remote.practiceCount, set.practiceCount),
@@ -67,10 +75,20 @@ export function mergePendingStudyState(cloud: LearningState, local: LearningStat
       masteredWordIds: [...mastered],
     })
   }
-  return {
-    ...local,
+  const mistakes = { ...cloud.grammar.mistakes }
+  for (const [id, count] of Object.entries(local.grammar.mistakes)) mistakes[id] = Math.max(mistakes[id] ?? 0, count)
+  const merged: LearningState = {
+    ...cloud,
+    theme: preferred.theme,
+    dailyGoal: preferred.dailyGoal,
+    grammar: { completed: union(cloud.grammar.completed, local.grammar.completed), mistakes },
+    reading: {
+      completed: union(cloud.reading.completed, local.reading.completed),
+      answers: { ...cloud.reading.answers, ...local.reading.answers, ...preferred.reading.answers },
+      savedWords: bookmarks?.reading.savedWords ?? union(cloud.reading.savedWords, local.reading.savedWords),
+    },
     ...mergePractice(cloud, local),
-    customWords: [...customWords.values()],
+    customWords: [...customWords.values()].filter(w => !bookmarks || !w.id.startsWith('reading-') || lessonWords.has(w.id) || savedIds.has(w.id)),
     lessonSets: [...lessonSets.values()],
     review: mergeLatest(cloud.review, local.review, (entry) => entry.lastReviewedAt ?? '') as LearningState['review'],
     lessonImportance: mergeLatest(cloud.lessonImportance ?? {}, local.lessonImportance ?? {}, (entry) => entry.updatedAt),
@@ -79,6 +97,11 @@ export function mergePendingStudyState(cloud: LearningState, local: LearningStat
     studyMistakes: mergeLatest(cloud.studyMistakes ?? {}, local.studyMistakes ?? {}, (entry) => entry.updatedAt),
     approachSize: (cloud.approachSize?.updatedAt ?? '') > (local.approachSize?.updatedAt ?? '')
       ? cloud.approachSize : local.approachSize ?? cloud.approachSize,
-    activeDays: [...new Set([...cloud.activeDays, ...local.activeDays])],
+    activeDays: union(cloud.activeDays, local.activeDays),
   }
+  // Keep legacy optional fields absent if neither device has data.
+  for (const key of ['lessonImportance', 'lessonSessions', 'studyMistakes'] as const) {
+    if (!cloud[key] && !local[key]) delete merged[key]
+  }
+  return JSON.stringify(merged) === JSON.stringify(cloud) ? cloud : merged
 }

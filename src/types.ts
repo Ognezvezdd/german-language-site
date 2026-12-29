@@ -54,6 +54,7 @@ export type LessonSet = {
   masteredWordIds: string[]
   lastPracticedAt?: string
   archived?: boolean
+  archiveUpdatedAt?: string
 }
 
 export type ReviewProgress = {

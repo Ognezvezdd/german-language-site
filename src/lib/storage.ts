@@ -75,3 +75,16 @@ export function calculateStreak(days: string[]) {
   }
   return streak
 }
+
+export function savePersonalCopy(id: string, state: LearningState) {
+  localStorage.setItem(STORAGE_KEY + ':' + id, JSON.stringify(state))
+}
+
+export function loadPersonalCopy(id: string): LearningState | null {
+  const raw = localStorage.getItem(STORAGE_KEY + ':' + id)
+  return raw ? normalizeLearningState(JSON.parse(raw)) : null
+}
+
+export function clearAccountCache() {
+  localStorage.removeItem(ACCOUNT_CACHE_KEY)
+}

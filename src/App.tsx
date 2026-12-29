@@ -59,12 +59,21 @@ export default function App() {
   }
 
   return <Layout page={page} setPage={setPage} dark={dark} toggleTheme={toggleTheme} userName={store.user?.name || store.user?.email}>
+    {store.cacheError && <p role="alert" className="mb-4 text-sm text-accent">Браузер не сохранил локальную копию. Скачай прогресс в аккаунте перед закрытием вкладки.</p>}
+    {store.appwriteConfigured && !store.restoring && (store.cloudStatus === 'error' || !store.user || store.guestCopy) &&
+      <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-sun/20 px-4 py-3 text-sm">
+        <span className="min-w-0 flex-1 basis-48">{store.syncError || (store.guestCopy
+          ? 'На устройстве есть гостевой прогресс. Проверь его в аккаунте.'
+          : 'Прогресс только на этом устройстве. Для синхронизации войди в тот же аккаунт.')}</span>
+        {page !== 'account' && <button className="min-h-10 font-bold underline" onClick={() => setPage('account')}>Аккаунт</button>}
+        {store.cloudStatus === 'error' && <button className="min-h-10 font-bold underline" onClick={() => void store.syncNow()}>Повторить</button>}
+      </div>}
     {page === 'home' && <HomePage store={store} navigate={setPage} startToday={startToday} />}
     {page === 'words' && <DictionaryPage store={store} navigate={setPage} />}
     {page === 'lessons' && <LessonSetsPage store={store} startStudy={startLessonStudy} />}
     {page === 'study' && (store.restoring
       ? <p role="status" className="text-sm text-muted">Загружаем прогресс…</p>
-      : <StudyPage key={hash} store={store} homeMode={homeMode} lessonSetId={lessonSetId} lessonScope={lessonScope} startToday={startToday} openLessonSets={() => setPage('lessons')} openHome={() => setPage('home')} />)}
+      : <StudyPage key={hash + store.studyRevision} store={store} homeMode={homeMode} lessonSetId={lessonSetId} lessonScope={lessonScope} startToday={startToday} openLessonSets={() => setPage('lessons')} openHome={() => setPage('home')} />)}
     {page === 'grammar' && <GrammarPage store={store} />}
     {page === 'reading' && <ReadingPage store={store} />}
     {page === 'account' && <AccountPage store={store} />}

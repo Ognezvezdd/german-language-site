@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 // Load the browser-independent study modules on the same Node versions as the app.
 const modules = {}
-for (const name of ['storage', 'study', 'plan', 'mergeStudyState', 'review', 'words']) {
+for (const name of ['storage', 'study', 'plan', 'mergeStudyState', 'sync', 'review', 'words']) {
   const source = await readFile(new URL(`../src/lib/${name}.ts`, import.meta.url), 'utf8')
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -281,5 +281,119 @@ test('resume after recognition, after sync and on a new day', () => {
     const reverse = plan.entries.find(e => e.direction === 'ru-de')
     assert.equal(recordPractice(saved,reverse,4,third).spokenAt[reverse.id],third)
     assert.equal(recordPractice(saved,reverse,0,third).spokenAt,undefined)
+  }
+})
+
+const { reconcile } = modules['./sync']
+function device(count) {
+  const state = emptyState()
+  state.lastSyncedAt = first
+  for (let i=0; i<count; i++) {
+    state.customWords.push({ id: 'word'+i })
+    state.lessonSets.push({
+      id: 'set'+i, wordIds: ['word'+i], masteredWordIds: [], difficultWordIds: [],
+      practiceCount: 0, priorityUntil: first,
+    })
+  }
+  return state
+}
+
+function cloudStore(state) {
+  return {
+    state, writes: 0,
+    read: async function () { return structuredClone(this.state) },
+    write: async function (value) {
+      this.writes++
+      this.state = structuredClone({ ...value, lastSyncedAt: third })
+      return third
+    },
+    cancelled: () => false,
+  }
+}
+
+test('14 PC sets + 9 phone sets converge with the latest phone answer even with identical base versions', async () => {
+  for (const pending of [false,true]) for (const pcFirst of [false,true]) {
+    const pc = device(14), phone = device(9)
+    pc.lessonImportance = { word13: { value: 3, updatedAt: second } }
+    pc.review.word0 = { lastReviewedAt: first, repetitions: 0 }
+    phone.review.word0 = { lastReviewedAt: second, repetitions: 3 }
+    phone.lessonSets[0].masteredWordIds.push('word0')
+    phone.lessonSessions = { 'set0:all': { remaining: [], answered: 2, updatedAt: second } }
+    phone.grammar.completed.push('lesson')
+    pc.reading.completed.push('text')
+    const store = cloudStore(pcFirst ? pc : phone)
+    const merged = await reconcile(pcFirst ? phone : pc, pending, store)
+    assert.equal(merged.lessonSets.length,14)
+    assert.equal(merged.customWords.length,14)
+    assert.equal(merged.lessonImportance.word13.value,3)
+    assert.deepEqual(merged.review.word0,phone.review.word0)
+    assert.deepEqual(merged.lessonSets[0].masteredWordIds,['word0'])
+    assert.deepEqual(merged.lessonSessions,phone.lessonSessions)
+    assert.deepEqual(merged.grammar.completed,['lesson'])
+    assert.deepEqual(merged.reading.completed,['text'])
+    assert.deepEqual(await reconcile(pc,false,store),merged)
+    assert.deepEqual(await reconcile(phone,false,store),merged)
+    assert.equal(store.writes,1)
+  }
+})
+
+test('a second writer between write and confirmation does not erase the first lesson',async () => {
+  const store = cloudStore(device(9))
+  const save = store.write
+  store.write = async value => {
+    const at = await save.call(store,value)
+    if (store.writes === 1) store.state = { ...device(9), review: { word1: { lastReviewedAt: second } } }
+    return at
+  }
+  const result = await reconcile(device(14),true,store)
+  assert.equal(result.lessonSets.length,14)
+  assert.equal(result.review.word1.lastReviewedAt,second)
+  assert.equal(store.writes,2)
+})
+
+test('focus pulls new sets without writing, cancellation skips writes and network failures propagate', async () => {
+  const store = cloudStore(device(14))
+  assert.equal((await reconcile(device(9),false,store)).lessonSets.length,14)
+  store.cancelled = () => true
+  assert.equal(await reconcile(device(15),true,store),undefined)
+  assert.equal(store.writes,0)
+  store.cancelled = () => false
+  store.write = async () => { throw new Error('offline') }
+  await assert.rejects(reconcile(device(15),true,store),/offline/)
+})
+
+test('archive choices survive older devices and reading bookmarks can still be removed',async () => {
+  const pc = device(1)
+  pc.customWords.push({id:'reading-1'})
+  pc.reading.savedWords.push('text:1')
+  const phone = device(1)
+  Object.assign(phone.lessonSets[0],{archived:true,archiveUpdatedAt:second})
+  const store = cloudStore(pc)
+  const saved = await reconcile(phone,true,store)
+  assert.equal(saved.lessonSets[0].archived,true)
+  assert.deepEqual(saved.reading.savedWords,[])
+  assert.equal(saved.customWords.length,1)
+  assert.deepEqual(await reconcile(pc,false,store),saved)
+})
+
+test('switching accounts preserves separate local snapshots for each owner', () => {
+  const data = new Map()
+  globalThis.localStorage = {
+    setItem: (key,value) => data.set(key,value),
+    getItem: key => data.get(key) ?? null,
+    removeItem: key => data.delete(key),
+  }
+  try {
+    const storage = modules['./storage']
+    storage.savePersonalCopy('pc',device(14))
+    storage.saveAccountCache('pc',true)
+    storage.clearAccountCache()
+    assert.equal(storage.loadAccountCache(),null)
+    assert.equal(storage.loadPersonalCopy('other'),null)
+    storage.savePersonalCopy('other',device(2))
+    assert.equal(storage.loadPersonalCopy('pc').lessonSets.length,14)
+    assert.equal(storage.loadPersonalCopy('other').lessonSets.length,2)
+  } finally {
+    delete globalThis.localStorage
   }
 })

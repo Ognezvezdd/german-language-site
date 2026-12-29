@@ -2,9 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Models } from 'appwrite'
 import type { ApproachSize, LearningState, LessonImportance, Word } from '../types'
 import { baseWords } from '../data/words.generated'
-import { appwriteConfigured, getCurrentUser, loadCloudState, loadSharedWords, publishSharedWords, saveCloudState } from '../lib/appwrite'
-import { emptyState, loadAccountCache, loadLocalState, localDateKey, saveAccountCache, saveLocalState } from '../lib/storage'
+import { cloudVersionMatches, appwriteConfigured, getCurrentUser, loadCloudState, loadSharedWords, publishSharedWords, saveCloudState } from '../lib/appwrite'
+import { clearAccountCache, loadPersonalCopy, savePersonalCopy, emptyState, loadAccountCache, loadLocalState, localDateKey, saveAccountCache, saveLocalState } from '../lib/storage'
 import { mergePendingStudyState, restoreSavedReviews } from '../lib/mergeStudyState'
+import { reconcile, syncErrorMessage } from '../lib/sync'
 import { shortApproachSize } from '../lib/study'
 
 export function useLearningStore() {
@@ -13,7 +14,14 @@ export function useLearningStore() {
   const [sharedWords, setSharedWords] = useState<Word[]>([])
   const [cloudStatus, setCloudStatus] = useState<'local' | 'loading' | 'synced' | 'error'>('local')
   const [restoring, setRestoring] = useState(appwriteConfigured)
-  const [cloudReady, setCloudReady] = useState(false)
+  const [cacheError, setCacheError] = useState(false)
+  const [syncError, setSyncError] = useState('')
+  const [guestCopy, setGuestCopy] = useState<LearningState | null>(null)
+  const [lastChecked, setLastChecked] = useState<Date>()
+  const latest = useRef(state)
+  const activeUser = useRef<string>()
+  const syncing = useRef(false)
+  const [studyRevision, setStudyRevision] = useState(0)
   const hydrated = useRef(false)
   const lastSynced = useRef<LearningState | null>(null)
   const cloudVersion = useRef<string>()
@@ -50,47 +58,80 @@ export function useLearningStore() {
     })
   }, [])
 
-  const replaceFromCloud = useCallback(async (nextUser: Models.User<Models.Preferences>) => {
-    setCloudStatus('loading')
-    try {
-      const cloud = await loadCloudState(nextUser.$id)
-      const cache = loadAccountCache()
-      cloudVersion.current = cloud?.lastSyncedAt
-      if (cloud) {
-        lastSynced.current = cloud
-        if (cache?.userId === nextUser.$id) {
-          setState((local) => cache.pending
-            ? mergePendingStudyState(cloud, { ...local, lastSyncedAt: cache.cloudVersion })
-            : restoreSavedReviews(cloud, local))
-        } else {
-          setState(cloud)
-        }
-      } else if (cache && cache.userId !== nextUser.$id) {
-        setState(emptyState())
-      }
-      setCloudReady(true)
-      setCloudStatus('synced')
-      setSharedWords(await loadSharedWords().catch(() => []))
-    } catch {
-      setCloudStatus('error')
+  const reportFailure = useCallback((error: unknown) => {
+    setSyncError(syncErrorMessage(error))
+    setCloudStatus('error')
+    if ((error as {code?: number})?.code === 401) {
+      activeUser.current = undefined
+      setUser(null)
     }
   }, [])
 
-  const refreshUser = useCallback(async () => {
+  const refreshUser = useCallback(async (signedOut = false) => {
     setRestoring(true)
-    setCloudReady(false)
-    ++saveRequest.current
+    setCloudStatus('loading')
+    setSyncError('')
+    setLastChecked(undefined)
+    setGuestCopy(null)
+    const request = ++saveRequest.current
+    activeUser.current = undefined
+    syncing.current = false
     await saveQueue.current
-    const currentUser = await getCurrentUser()
-    setUser(currentUser)
-    lastSynced.current = null
-    const cache = loadAccountCache()
-    cloudVersion.current = cache?.userId === currentUser?.$id ? cache?.cloudVersion : undefined
-    if (currentUser) await replaceFromCloud(currentUser)
-    else setCloudStatus('local')
-    setRestoring(false)
-    return currentUser
-  }, [replaceFromCloud])
+    try {
+      const currentUser = await getCurrentUser()
+      if (request !== saveRequest.current) return
+      const cache = loadAccountCache()
+      setUser(currentUser)
+      lastSynced.current = null
+      if (!currentUser) {
+        if (signedOut && cache) {
+          savePersonalCopy(cache.userId, latest.current)
+          clearAccountCache()
+          setState(emptyState())
+        }
+        setCloudStatus('local')
+        return
+      }
+      const id = currentUser.$id
+      const sameOwner = cache?.userId === id
+      const switching = cache && !sameOwner
+      if (switching) {
+        // Never send a previous account's unsent work to the new account.
+        savePersonalCopy(cache.userId, latest.current)
+        const previous = loadPersonalCopy(id) ?? emptyState()
+        saveLocalState(previous)
+        saveAccountCache(id, true)
+        setState(previous)
+      }
+      const cloud = await loadCloudState(id)
+      if (request !== saveRequest.current) return
+      const personal = sameOwner ? latest.current : loadPersonalCopy(id)
+      if (!sameOwner && !switching && (latest.current.lessonSets.length || latest.current.customWords.length || Object.keys(latest.current.review).length)) {
+        // Keep unowned guest data available for explicit recovery.
+        savePersonalCopy('guest:' + id, latest.current)
+      }
+      const guest = loadPersonalCopy('guest:' + id)
+      if (guest && (!cloud || restoreSavedReviews(cloud, guest) !== cloud)) setGuestCopy(guest)
+      const next = !cloud ? personal ?? emptyState() : !personal ? cloud : sameOwner && cache.pending
+        ? mergePendingStudyState(cloud, { ...personal, lastSyncedAt: cache.cloudVersion })
+        : restoreSavedReviews(cloud, personal)
+      cloudVersion.current = cloud?.lastSyncedAt
+      lastSynced.current = cloud
+      activeUser.current = id
+      setState(next)
+      if (next === cloud) {
+        setCloudStatus('synced')
+        setLastChecked(new Date())
+      }
+      void loadSharedWords().then(words => {
+        if (activeUser.current === id) setSharedWords(words)
+      }).catch(() => {})
+    } catch (error) {
+      if (request === saveRequest.current) reportFailure(error)
+    } finally {
+      if (request === saveRequest.current) setRestoring(false)
+    }
+  }, [reportFailure])
 
   useEffect(() => {
     if (!appwriteConfigured || hydrated.current) return
@@ -99,14 +140,18 @@ export function useLearningStore() {
   }, [refreshUser])
 
   useLayoutEffect(() => {
-    saveLocalState(state)
-    if (user && !restoring) {
-      const cache = loadAccountCache()
-      if (cloudReady || cache?.userId === user.$id) {
+    latest.current = state
+    if (restoring) return
+    try {
+      saveLocalState(state)
+      if (user && activeUser.current === user.$id) {
         saveAccountCache(user.$id, lastSynced.current !== state, cloudVersion.current)
       }
+      setCacheError(false)
+    } catch {
+      setCacheError(true)
     }
-  }, [state, user, restoring, cloudReady])
+  }, [state, user, restoring])
 
   useEffect(() => {
     const root = document.documentElement
@@ -116,72 +161,105 @@ export function useLearningStore() {
     themeColor?.setAttribute('content', dark ? '#171917' : '#f5f2eb')
   }, [state.theme])
 
-  const enqueueSave = useCallback((userId: string, snapshot: LearningState) => {
+  const enqueueSync = useCallback((userId: string, snapshot: LearningState, background = false) => {
     const request = ++saveRequest.current
-    setCloudStatus('loading')
+    syncing.current = true
+    if (!background) setCloudStatus('loading')
+    const cancelled = () => request !== saveRequest.current || activeUser.current !== userId
     saveQueue.current = saveQueue.current.then(async () => {
-      if (request !== saveRequest.current) return
+      if (cancelled()) return
       try {
-        const cloud = await loadCloudState(userId)
-        if (request !== saveRequest.current) return
-        const stateToSave = cloud && cloud.lastSyncedAt !== cloudVersion.current
-          ? mergePendingStudyState(cloud, { ...snapshot, lastSyncedAt: cloudVersion.current })
-          : snapshot
-        const updatedAt = await saveCloudState(userId, stateToSave)
-        lastSynced.current = stateToSave
-        if (request === saveRequest.current) {
-          cloudVersion.current = updatedAt
-          if (stateToSave !== snapshot) setState((current) => current === snapshot ? stateToSave : current)
-          saveAccountCache(userId, false, updatedAt)
-          setCloudStatus('synced')
-        } else if (stateToSave === snapshot) {
-          cloudVersion.current = updatedAt
-          saveAccountCache(userId, true, updatedAt)
+        const pending = snapshot !== lastSynced.current
+        if (background && !pending && cloudVersion.current &&
+          await cloudVersionMatches(userId, cloudVersion.current)) {
+          if (!cancelled()) {
+            setLastChecked(new Date())
+            setSyncError('')
+            setCloudStatus('synced')
+          }
+          return
         }
-      } catch {
-        if (request === saveRequest.current) setCloudStatus('error')
+        if (cancelled()) return
+        const result = await reconcile({ ...snapshot, lastSyncedAt: cloudVersion.current }, pending, {
+          read: () => loadCloudState(userId),
+          write: next => saveCloudState(userId, next),
+          cancelled,
+        })
+        if (!result || cancelled() || latest.current !== snapshot) return
+        const changed = JSON.stringify({ ...snapshot, lastSyncedAt: result.lastSyncedAt }) !== JSON.stringify(result)
+        cloudVersion.current = result.lastSyncedAt
+        lastSynced.current = changed ? result : snapshot
+        if (changed) {
+          setState(current => current === snapshot ? result : current)
+          // StudyPage holds a fixed deck. Rebuild it when another device
+          // advanced a saved session, never on our own acknowledgement.
+          if (result.dayPlan?.updatedAt !== snapshot.dayPlan?.updatedAt ||
+              result.quickSession?.updatedAt !== snapshot.quickSession?.updatedAt ||
+              JSON.stringify(result.lessonSessions) !== JSON.stringify(snapshot.lessonSessions)) {
+            setStudyRevision(n => n + 1)
+          }
+        }
+        saveAccountCache(userId, false, result.lastSyncedAt)
+        setLastChecked(new Date())
+        setSyncError('')
+        setCloudStatus('synced')
+      } catch (error) {
+        if (!cancelled()) reportFailure(error)
       }
+    }).finally(() => {
+      if (request === saveRequest.current) syncing.current = false
     })
     return saveQueue.current
-  }, [])
+  }, [reportFailure])
 
   useLayoutEffect(() => {
-    if (!user || restoring || !cloudReady || lastSynced.current === state) return
-    void enqueueSave(user.$id, state)
-  }, [state, user, restoring, cloudReady, enqueueSave])
+    if (!user || restoring || activeUser.current !== user.$id || lastSynced.current === state) return
+    void enqueueSync(user.$id, state)
+  }, [state, user, restoring, enqueueSync])
 
-  const syncNow = useCallback(async () => {
-    if (!user || restoring) return
-    if (!cloudReady) {
+  const syncNow = useCallback(async (background = false) => {
+    if (restoring || syncing.current) return
+    if (!user || activeUser.current !== user.$id) {
       await refreshUser()
       return
     }
-    await enqueueSave(user.$id, state)
-  }, [state, user, restoring, cloudReady, enqueueSave, refreshUser])
+    await enqueueSync(user.$id, latest.current, background)
+  }, [user, restoring, enqueueSync, refreshUser])
 
   useEffect(() => {
-    if (!user || cloudStatus !== 'error') return
-    const retry = () => { void syncNow() }
-    window.addEventListener('online', retry)
-    return () => window.removeEventListener('online', retry)
-  }, [user, cloudStatus, syncNow])
+    if (!appwriteConfigured || restoring || (!user && cloudStatus !== 'error')) return
+    const check = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) void syncNow(true)
+    }
+    window.addEventListener('online', check)
+    window.addEventListener('focus', check)
+    window.addEventListener('pageshow', check)
+    document.addEventListener('visibilitychange', check)
+    const timer = window.setInterval(check, cloudStatus === 'error' ? 60000 : 30000)
+    return () => {
+      window.removeEventListener('online', check)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('pageshow', check)
+      document.removeEventListener('visibilitychange', check)
+      window.clearInterval(timer)
+    }
+  }, [user, cloudStatus, restoring, syncNow])
+
+  const mergeGuest = useCallback(() => {
+    if (!guestCopy || !user || restoring || activeUser.current !== user.$id) return
+    setState(current => restoreSavedReviews(current, guestCopy))
+    setGuestCopy(null)
+  }, [guestCopy, user, restoring])
 
   const publishWords = useCallback(async (nextWords: Word[]) => {
     if (!user || !nextWords.length) return 0
-    setCloudStatus('loading')
-    try {
-      await publishSharedWords(user.$id, nextWords)
-      setSharedWords((current) => {
-        const merged = new Map(current.map((word) => [word.id, word]))
-        nextWords.forEach((word) => merged.set(word.id, word))
-        return [...merged.values()]
-      })
-      setCloudStatus('synced')
-      return nextWords.length
-    } catch (error) {
-      setCloudStatus('error')
-      throw error
-    }
+    await publishSharedWords(user.$id, nextWords)
+    setSharedWords((current) => {
+      const merged = new Map(current.map((word) => [word.id, word]))
+      nextWords.forEach((word) => merged.set(word.id, word))
+      return [...merged.values()]
+    })
+    return nextWords.length
   }, [user])
 
   const pendingSharedWords = useMemo(() => {
@@ -194,7 +272,12 @@ export function useLearningStore() {
     setState,
     words,
     user,
-    setUser,
+    cacheError,
+    guestCopy,
+    mergeGuest,
+    syncError,
+    lastChecked,
+    studyRevision,
     cloudStatus,
     restoring,
     setWordImportance,

@@ -124,7 +124,7 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
   function toggleArchive(setId: string) {
     setState((current) => ({
       ...current,
-      lessonSets: current.lessonSets.map((set) => set.id === setId ? { ...set, archived: !set.archived } : set),
+      lessonSets: current.lessonSets.map((set) => set.id === setId ? { ...set, archived: !set.archived, archiveUpdatedAt: new Date().toISOString() } : set),
     }))
   }
 
@@ -144,7 +144,11 @@ export function LessonSetsPage({ store, startStudy }: { store: LearningStore; st
     <PageHeader eyebrow="Личные наборы" title="После занятия" description="Добавляй слова с уроков и тренируй их короткими подходами. Новые наборы получают приоритет на 48 часов." action={<Button aria-label="Новое занятие" disabled={store.restoring} onClick={() => setCreateOpen(true)} className="px-3.5 sm:px-4"><Plus size={18} /><span className="hidden sm:inline">Новое занятие</span></Button>} />
 
     <Card className="mb-5 overflow-hidden border-sage/70 bg-sage/15 p-5 sm:p-6">
-      <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-sage/45"><BookOpenCheck size={21} /></div><div><p className="font-bold">Наборы остаются личными</p><p className="mt-1 text-sm leading-6 text-muted">Архив тоже участвует в плане. Знакомые слова ты уже видел, «Учу» — были трудности, «Закреплены» — два успешных повтора по расписанию.</p></div></div>
+      <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-sage/45"><BookOpenCheck size={21} /></div><div><p className="font-bold">{store.restoring ? 'Загружаем занятия…' : !store.user ? 'Наборы на этом устройстве' :
+        store.cloudStatus === 'loading' ? 'Синхронизация…' : store.cloudStatus === 'synced'
+          ? 'Синхронизировано · ' + (store.lastChecked?.toLocaleTimeString('ru-RU') ?? '')
+          : 'Синхронизация не завершена'}</p><p className="mt-1 text-sm leading-6 text-muted">Архив тоже участвует в плане. Знакомые слова ты уже видел, «Учу» — были трудности, «Закреплены» — два успешных повтора по расписанию.</p></div></div>
+      {store.user && <Button variant="secondary" className="mt-3" disabled={store.restoring || store.cloudStatus === 'loading'} onClick={() => void store.syncNow()}>Синхронизировать</Button>}
     </Card>
 
     <div className="relative mb-4 max-w-xl">
